@@ -19,3 +19,7 @@ PDF checklist App Factory 09/12/2026, sez. 1–12. Snapshot main prima della PR 
 - [ ] Target SDK API36 per Play smartphone 2026, signed AAB e SHA, install/update device, screenshot reali, test Play e pubblicazione solo con GO esplicito.
 
 Nessun gate PASS e nessun provider Play certificato; flags source-only {"accounts":false,"ads":false,"in_app_purchases":false,"cloud_sync":false,"foreground_service":false,"sensitive_permissions":true}.
+
+## P2 — drafting source-only (10/12/2026)
+
+La documentazione presente su `main` include già il dialogo di privacy in `lib/screens/album_settings.dart`. Nel manifest P2 il percorso è dichiarato per rendere verificabile la **sola esistenza del codice**: nessun collegamento a Privacy Policy pubblica o controllo su telefono è stato certificato. La bozza bilingue `release-kit/PLAY_LISTING_DRAFT.md` è riferita alle sole funzioni di `main`, soggetta ad approvazione del titolare e QA fisica. I gate `privacy_in_app` e `store_listing` restano NOT_VERIFIED.
