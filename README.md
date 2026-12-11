@@ -34,3 +34,9 @@ Prima della release servono test dell'APK/AAB esatto su dispositivo reale, dirit
 - [Note di prodotto](docs/SHARED_PRODUCT_NOTES_2026-11-21.md).
 - Core canonico: https://github.com/riccardopinato/ArtDrift-Infinite-Art-Gallery/tree/main/packages/drift_core
 - Repo gemello: https://github.com/riccardopinato/ArtDrift-Infinite-Art-Gallery
+
+## Sviluppo proposto nella PR #12 (solo ramo, non main)
+
+- [GD-01–10: dossier e verifiche](docs/GD_01_10_REMEDIATION.md). Sul ramo sono presenti nuovi componenti per immagini/video, paging completo, backup preferenze, cestino Android MediaStore e indicizzazione locale ML Kit con WorkManager.
+- Rientro A6.2: integrazione delle modifiche rispetto al main attuale senza modificare il Core condiviso; CI del ramo e QA Android fisico rimangono gate distinti. I componenti proposti non sono da dichiarare come funzioni distribuite finché la PR è Draft.
+- Il backup contiene solo ID cartelle/favoriti, lingua e camera: nessun file multimediale. Il cestino usa il consenso di sistema e richiede prove di ripristino/eliminazione definitiva; ML Kit non è un riconoscimento semantico universale.
