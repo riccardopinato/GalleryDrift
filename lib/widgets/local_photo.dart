@@ -9,6 +9,20 @@ class LocalPhoto extends StatefulWidget {
   final AssetEntity asset;
   final bool contain;
 
+  // Preserve main's bounded decode memory while PR #12 adds video overlays.
+  static const int tileDecodeWidth = 420;
+  static const int detailDecodeWidth = 1200;
+
+  @visibleForTesting
+  static Widget decodedImage(Uint8List bytes, {required bool contain}) =>
+      Image.memory(
+        bytes,
+        fit: contain ? BoxFit.contain : BoxFit.cover,
+        cacheWidth: contain ? detailDecodeWidth : tileDecodeWidth,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
+      );
+
   @override
   State<LocalPhoto> createState() => _LocalPhotoState();
 }
@@ -51,8 +65,7 @@ class _LocalPhotoState extends State<LocalPhoto> {
     final warm = widget.contain ? null :
         GalleryThumbnailCache.instance.peek(widget.asset.id);
     if (warm != null) {
-      return _decorate(Image.memory(warm, fit: BoxFit.cover,
-          gaplessPlayback: true, filterQuality: FilterQuality.low));
+      return _decorate(LocalPhoto.decodedImage(warm, contain: false));
     }
     return _decorate(FutureBuilder<Uint8List?>(
     future: _thumbnail,
@@ -62,9 +75,7 @@ class _LocalPhotoState extends State<LocalPhoto> {
           child: Center(child: Icon(Icons.image_outlined,
             color: Colors.white24)));
       }
-      return Image.memory(snapshot.data!,
-        fit: widget.contain ? BoxFit.contain : BoxFit.cover,
-        gaplessPlayback: true, filterQuality: FilterQuality.low);
+      return LocalPhoto.decodedImage(snapshot.data!, contain: widget.contain);
     },
     ));
   }
