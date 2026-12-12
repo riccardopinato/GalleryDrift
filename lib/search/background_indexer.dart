@@ -18,37 +18,55 @@ abstract final class BackgroundIndexer {
   static const _periodic='gallerydrift-autotag-periodic';
   static bool _initialized=false;
 
+  /// Missing preference means NO background analysis, including after upgrade.
+  /// Only the settings confirmation may persist an explicit true value.
+  static bool optedIn(bool? saved) => saved == true;
+
   static Future<void> initialize() async {
     if(!Platform.isAndroid || _initialized)return;
     await Workmanager().initialize(galleryIndexDispatcher);
-    _initialized=true;
     final prefs=await SharedPreferences.getInstance();
-    if(prefs.getBool(enabledKey) != false){
+    if(optedIn(prefs.getBool(enabledKey))){
       await Workmanager().registerPeriodicTask(_periodic,task,
         frequency:const Duration(hours:6),
         constraints:Constraints(
           requiresBatteryNotLow:true,requiresStorageNotLow:true),
         tag:jobTag);
+    }else{
+      // Cancel stale jobs created by the former implicit-on default.
+      // A running task also checks the saved preference before each batch.
+      await Workmanager().cancelByTag(jobTag);
     }
+    _initialized=true;
   }
 
   static Future<bool> enabled() async {
     final p=await SharedPreferences.getInstance();
-    return p.getBool(enabledKey) != false;
+    return optedIn(p.getBool(enabledKey));
   }
 
   static Future<void> setEnabled(bool value) async {
     final p=await SharedPreferences.getInstance();
-    await p.setBool(enabledKey,value);
-    if(!Platform.isAndroid)return;
     if(!value){
-      await Workmanager().cancelByTag(jobTag);
-    }else{
+      // Persist deny first: even if cancellation fails, queued workers check it.
+      await p.setBool(enabledKey,false);
+      if(Platform.isAndroid)await Workmanager().cancelByTag(jobTag);
+      return;
+    }
+    // Called only after the user confirmed the localized opt-in dialog.
+    await p.setBool(enabledKey,true);
+    if(!Platform.isAndroid)return;
+    try{
       await Workmanager().registerPeriodicTask(_periodic,task,
         frequency:const Duration(hours:6),
         constraints:Constraints(requiresBatteryNotLow:true,
           requiresStorageNotLow:true),tag:jobTag);
       await schedule();
+    }catch(_){
+      // Never show an enabled preference when scheduling fails.
+      await p.setBool(enabledKey,false);
+      await Workmanager().cancelByTag(jobTag);
+      rethrow;
     }
   }
 
