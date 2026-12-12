@@ -13,9 +13,11 @@ void main() {
   });
 
   test('missing or explicitly false preference is opt-out', () async {
-    expect(BackgroundIndexer.optedIn(null),isFalse);
-    expect(BackgroundIndexer.optedIn(false),isFalse);
-    expect(BackgroundIndexer.optedIn(true),isTrue);
+    expect(BackgroundIndexer.optedIn(null,null),isFalse);
+    expect(BackgroundIndexer.optedIn(false,true),isFalse);
+    expect(BackgroundIndexer.optedIn(true,null),isFalse);
+    expect(BackgroundIndexer.optedIn(true,false),isFalse);
+    expect(BackgroundIndexer.optedIn(true,true),isTrue);
     expect(await BackgroundIndexer.enabled(),isFalse);
     final prefs=await SharedPreferences.getInstance();
     expect(prefs.containsKey(BackgroundIndexer.enabledKey),isFalse);
@@ -25,12 +27,21 @@ void main() {
       () async {
     final prefs=await SharedPreferences.getInstance();
     await prefs.setBool(BackgroundIndexer.enabledKey,true);
+    await prefs.setBool(BackgroundIndexer.consentKey,true);
     expect(await BackgroundIndexer.enabled(),isTrue);
     await BackgroundIndexer.setEnabled(false);
     expect(await BackgroundIndexer.enabled(),isFalse);
     expect(prefs.getBool(BackgroundIndexer.enabledKey),isFalse);
+    expect(prefs.getBool(BackgroundIndexer.consentKey),isFalse);
     // Flutter host test: Android WorkManager scheduling is verified by
     // separate on-device QA, never by this Linux unit test.
+  });
+
+  test('legacy true without versioned consent must re-opt-in', () async {
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setBool(BackgroundIndexer.enabledKey,true);
+    expect(prefs.containsKey(BackgroundIndexer.consentKey),isFalse);
+    expect(await BackgroundIndexer.enabled(),isFalse);
   });
 
   test('explicit opt-in is persisted; default is never inferred', () async {
@@ -39,6 +50,7 @@ void main() {
     expect(await BackgroundIndexer.enabled(),isTrue);
     final prefs=await SharedPreferences.getInstance();
     expect(prefs.getBool(BackgroundIndexer.enabledKey),isTrue);
+    expect(prefs.getBool(BackgroundIndexer.consentKey),isTrue);
   });
 
   test('backup cannot silently enable background scan', () async {
@@ -46,11 +58,17 @@ void main() {
     await prefs.setBool(BackgroundIndexer.enabledKey,true);
     final snapshot=await PreferencesArchive.snapshot();
     expect(snapshot.containsKey(BackgroundIndexer.enabledKey),isFalse);
+    expect(snapshot.containsKey(BackgroundIndexer.consentKey),isFalse);
     final backup=PreferencesArchive.encode(snapshot);
     expect(PreferencesArchive.decode(backup)
         .containsKey(BackgroundIndexer.enabledKey),isFalse);
+    expect(PreferencesArchive.decode(backup)
+        .containsKey(BackgroundIndexer.consentKey),isFalse);
     expect(() => PreferencesArchive.encode({
       ...snapshot,BackgroundIndexer.enabledKey:true,
+    }),throwsFormatException);
+    expect(() => PreferencesArchive.encode({
+      ...snapshot,BackgroundIndexer.consentKey:true,
     }),throwsFormatException);
   });
 
