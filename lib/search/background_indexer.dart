@@ -14,19 +14,23 @@ import 'visual_index.dart';
 abstract final class BackgroundIndexer {
   static const task='gallerydrift-label-selected-images';
   static const enabledKey='gallerydrift.autotag.enabled';
+  // Legacy true was stored before the explanatory consent dialog existed.
+  // Require a new versioned acknowledgement, never import it from backups.
+  static const consentKey='gallerydrift.autotag.consent.v1';
   static const jobTag='gallerydrift-autotag';
   static const _periodic='gallerydrift-autotag-periodic';
   static bool _initialized=false;
 
   /// Missing preference means NO background analysis, including after upgrade.
   /// Only the settings confirmation may persist an explicit true value.
-  static bool optedIn(bool? saved) => saved == true;
+  static bool optedIn(bool? saved, bool? consent) =>
+    saved == true && consent == true;
 
   static Future<void> initialize() async {
     if(!Platform.isAndroid || _initialized)return;
     await Workmanager().initialize(galleryIndexDispatcher);
     final prefs=await SharedPreferences.getInstance();
-    if(optedIn(prefs.getBool(enabledKey))){
+    if(optedIn(prefs.getBool(enabledKey),prefs.getBool(consentKey))){
       await Workmanager().registerPeriodicTask(_periodic,task,
         frequency:const Duration(hours:6),
         constraints:Constraints(
@@ -42,7 +46,7 @@ abstract final class BackgroundIndexer {
 
   static Future<bool> enabled() async {
     final p=await SharedPreferences.getInstance();
-    return optedIn(p.getBool(enabledKey));
+    return optedIn(p.getBool(enabledKey),p.getBool(consentKey));
   }
 
   static Future<void> setEnabled(bool value) async {
@@ -50,11 +54,13 @@ abstract final class BackgroundIndexer {
     if(!value){
       // Persist deny first: even if cancellation fails, queued workers check it.
       await p.setBool(enabledKey,false);
+      await p.setBool(consentKey,false);
       if(Platform.isAndroid)await Workmanager().cancelByTag(jobTag);
       return;
     }
     // Called only after the user confirmed the localized opt-in dialog.
     await p.setBool(enabledKey,true);
+    await p.setBool(consentKey,true);
     if(!Platform.isAndroid)return;
     try{
       await Workmanager().registerPeriodicTask(_periodic,task,
@@ -65,6 +71,7 @@ abstract final class BackgroundIndexer {
     }catch(_){
       // Never show an enabled preference when scheduling fails.
       await p.setBool(enabledKey,false);
+      await p.setBool(consentKey,false);
       await Workmanager().cancelByTag(jobTag);
       rethrow;
     }
