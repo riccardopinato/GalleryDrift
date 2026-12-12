@@ -9,9 +9,7 @@ class LocalPhoto extends StatefulWidget {
   final AssetEntity asset;
   final bool contain;
 
-  // Decode caps bound pixel memory, independently of the compressed-byte cache.
-  // Tile source thumbnails are requested at 420px; album details use a
-  // larger but still bounded image for high-density mobile displays.
+  // Preserve main's bounded decode memory while PR #12 adds video overlays.
   static const int tileDecodeWidth = 420;
   static const int detailDecodeWidth = 1200;
 
@@ -52,14 +50,24 @@ class _LocalPhotoState extends State<LocalPhoto> {
         : GalleryThumbnailCache.instance.thumbnail(widget.asset);
   }
 
+  Widget _decorate(Widget image) => Stack(fit:StackFit.expand,children:[
+    image,
+    if (widget.asset.type == AssetType.video)
+      const Center(child:DecoratedBox(
+        decoration:BoxDecoration(
+          color:Color(0x990A0A12),shape:BoxShape.circle),
+        child:Padding(padding:EdgeInsets.all(9),
+          child:Icon(Icons.play_arrow_rounded,color:Colors.white,size:25)))),
+  ]);
+
   @override
   Widget build(BuildContext context) {
     final warm = widget.contain ? null :
         GalleryThumbnailCache.instance.peek(widget.asset.id);
     if (warm != null) {
-      return LocalPhoto.decodedImage(warm, contain: false);
+      return _decorate(LocalPhoto.decodedImage(warm, contain: false));
     }
-    return FutureBuilder<Uint8List?>(
+    return _decorate(FutureBuilder<Uint8List?>(
     future: _thumbnail,
     builder: (context, snapshot) {
       if (!snapshot.hasData || snapshot.data == null) {
@@ -69,6 +77,6 @@ class _LocalPhotoState extends State<LocalPhoto> {
       }
       return LocalPhoto.decodedImage(snapshot.data!, contain: widget.contain);
     },
-    );
+    ));
   }
 }
