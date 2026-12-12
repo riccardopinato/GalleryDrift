@@ -332,6 +332,41 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
   Timer? _poll;
   @override void dispose(){_poll?.cancel();super.dispose();}
 
+  // Explicit foreground action: does not enable periodic WorkManager jobs.
+  Future<void> _analyzeManual(BuildContext context) async {
+    if(indexer.isRunning)return;
+    try{
+      await indexer.index(assets,maxItems:VisualIndex.batchSize);
+    }catch(_){
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content:Text(GalleryLocale.t('error'))));
+    }
+  }
+
+  Future<void> _clearIndex(BuildContext context) async {
+    if(indexer.isRunning)return;
+    final confirm=await showDialog<bool>(
+      context:context,
+      builder:(dialogContext)=>AlertDialog(
+        title:Text(GalleryLocale.t('clearVisualIndex')),
+        content:Text(GalleryLocale.t('confirmClearVisualIndex')),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(dialogContext,false),
+            child:Text(GalleryLocale.t('cancel'))),
+          FilledButton(onPressed:()=>Navigator.pop(dialogContext,true),
+            child:Text(GalleryLocale.t('clearVisualIndex'))),
+        ],
+      ),
+    );
+    if(confirm!=true)return;
+    try{
+      await indexer.clear();
+    }catch(_){
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content:Text(GalleryLocale.t('error'))));
+    }
+  }
+
   final List<AssetEntity> assets;
   final String Function(String) albumName;
   final VisualIndex indexer;
@@ -371,15 +406,14 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
                   style:const TextStyle(fontSize:11,color:Colors.white60)),
               ])),
             TextButton.icon(
-              onPressed: () => BackgroundIndexer.schedule(),
+              onPressed: indexer.isRunning ? null :
+                () => _analyzeManual(context),
               icon: const Icon(Icons.auto_awesome_outlined),
               label: Text(GalleryLocale.t('analyzePhotos'))),
             IconButton(tooltip: GalleryLocale.t('clearVisualIndex'),
-              onPressed: indexer.isRunning ? null : () async {
-                await indexer.retryFailures();
-                await BackgroundIndexer.schedule();
-              },
-              icon: const Icon(Icons.refresh_rounded)),
+              onPressed: indexer.isRunning ? null :
+                () => _clearIndex(context),
+              icon: const Icon(Icons.delete_sweep_outlined)),
           ])),
         if (indexer.isRunning && indexer.total > 0) LinearProgressIndicator(
           value: indexer.progress / indexer.total),
