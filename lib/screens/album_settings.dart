@@ -25,7 +25,8 @@ class _AlbumSettingsState extends State<_AlbumSettings> {
   List<AssetPathEntity> _albums = [];
   bool _busy = false;
   bool _limited = false;
-  bool _autoTags=true;
+  bool _autoTags=false;
+  bool _changingTags=false;
   String? _error;
 
   @override
@@ -151,9 +152,35 @@ class _AlbumSettingsState extends State<_AlbumSettings> {
             subtitle:Text(GalleryLocale.t('automaticTagsDetails'),
               style:const TextStyle(fontSize:11)),
             value:_autoTags,
-            onChanged:(enabled) async {
-              await BackgroundIndexer.setEnabled(enabled);
-              if(mounted)setState(()=>_autoTags=enabled);
+            onChanged:_changingTags ? null : (enabled) async {
+              if(enabled){
+                final consent=await showDialog<bool>(
+                  context:context,
+                  builder:(dialogContext)=>AlertDialog(
+                    title:Text(GalleryLocale.t('automaticTagsConsentTitle')),
+                    content:SingleChildScrollView(child:
+                      Text(GalleryLocale.t('automaticTagsConsentBody'))),
+                    actions:[
+                      TextButton(onPressed:()=>Navigator.pop(dialogContext,false),
+                        child:Text(GalleryLocale.t('cancel'))),
+                      FilledButton(onPressed:()=>Navigator.pop(dialogContext,true),
+                        child:Text(GalleryLocale.t('enableAutomaticTags'))),
+                    ],
+                  ),
+                );
+                if(consent != true || !mounted)return;
+              }
+              if(!mounted)return;
+              setState(()=>_changingTags=true);
+              try{
+                await BackgroundIndexer.setEnabled(enabled);
+                if(mounted)setState(()=>_autoTags=enabled);
+              }catch(_){
+                if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content:Text(GalleryLocale.t('error'))));
+              }finally{
+                if(mounted)setState(()=>_changingTags=false);
+              }
             }),
           TextButton.icon(
             icon: const Icon(Icons.delete_sweep_outlined),
