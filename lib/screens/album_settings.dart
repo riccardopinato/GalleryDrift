@@ -6,6 +6,26 @@ import 'preferences_backup_sheet.dart';
 import 'system_trash_screen.dart';
 import '../search/background_indexer.dart';
 
+/// A fresh installation remains opt-out. The only persisted opt-in entry
+/// point is a user-confirmed settings action; dismissal/denial returns false.
+Future<bool> confirmAutomaticTagsConsent(BuildContext context) async {
+  final answer=await showDialog<bool>(
+    context:context,
+    builder:(dialogContext)=>AlertDialog(
+      title:Text(GalleryLocale.t('automaticTagsConsentTitle')),
+      content:SingleChildScrollView(
+        child:Text(GalleryLocale.t('automaticTagsConsentBody'))),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(dialogContext,false),
+          child:Text(GalleryLocale.t('cancel'))),
+        FilledButton(onPressed:()=>Navigator.pop(dialogContext,true),
+          child:Text(GalleryLocale.t('enableAutomaticTags'))),
+      ],
+    ),
+  );
+  return answer==true;
+}
+
 Future<bool?> showAlbumSettings(BuildContext context, LocalGallery source,
     Set<String> current) => showModalBottomSheet<bool>(
   context: context, isScrollControlled: true, useSafeArea: true,
@@ -154,21 +174,7 @@ class _AlbumSettingsState extends State<_AlbumSettings> {
             value:_autoTags,
             onChanged:_changingTags ? null : (enabled) async {
               if(enabled){
-                final consent=await showDialog<bool>(
-                  context:context,
-                  builder:(dialogContext)=>AlertDialog(
-                    title:Text(GalleryLocale.t('automaticTagsConsentTitle')),
-                    content:SingleChildScrollView(child:
-                      Text(GalleryLocale.t('automaticTagsConsentBody'))),
-                    actions:[
-                      TextButton(onPressed:()=>Navigator.pop(dialogContext,false),
-                        child:Text(GalleryLocale.t('cancel'))),
-                      FilledButton(onPressed:()=>Navigator.pop(dialogContext,true),
-                        child:Text(GalleryLocale.t('enableAutomaticTags'))),
-                    ],
-                  ),
-                );
-                if(consent != true || !mounted)return;
+                if(!await confirmAutomaticTagsConsent(context) || !mounted)return;
               }
               if(!mounted)return;
               setState(()=>_changingTags=true);
