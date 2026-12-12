@@ -30,6 +30,7 @@ abstract final class BackgroundIndexer {
     if(!Platform.isAndroid || _initialized)return;
     await Workmanager().initialize(galleryIndexDispatcher);
     final prefs=await SharedPreferences.getInstance();
+    await prefs.reload(); // Do not trust a stale preference cache after upgrade.
     if(optedIn(prefs.getBool(enabledKey),prefs.getBool(consentKey))){
       await Workmanager().registerPeriodicTask(_periodic,task,
         frequency:const Duration(hours:6),
@@ -46,6 +47,8 @@ abstract final class BackgroundIndexer {
 
   static Future<bool> enabled() async {
     final p=await SharedPreferences.getInstance();
+    // WorkManager runs in a separate isolate; always re-read opt-out from disk.
+    await p.reload();
     return optedIn(p.getBool(enabledKey),p.getBool(consentKey));
   }
 
