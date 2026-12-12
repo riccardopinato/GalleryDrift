@@ -60,3 +60,24 @@ native user media and are never uploaded for preview.
 No network upload of personal images; no system-wide file access
 `MANAGE_EXTERNAL_STORAGE`; no free-form face recognition, AI cloud
 processing, billing, ads, or external trash implementation.
+
+## A6.4 — Privacy guard for automatic ML Kit labeling (2026-12-12)
+
+**Development branch / Draft PR #12 only; not a main release.** Classification: GALLERY_ONLY + product privacy decision implemented conservatively.
+
+- **Default: OFF**, including missing preference on fresh install. A prior implicit-on task cannot be revived by preference absence. At cold start, Android WorkManager cancels stale scheduled jobs with the app tag if no explicit opt-in is saved. An existing explicit `true` remains enabled until turned off.
+- **Opt-in: explicit settings confirmation** before the switch persists `gallerydrift.autotag.enabled=true` or schedules periodic tasks. The consent dialog and setting details are available in all six app languages. Opt-out persists `false` first, then cancels tagged tasks. If enabling scheduling fails, preference rolls back to `false`.
+- **Foreground manual search:** “Analizza foto” runs a bounded batch of up to 48 selected photos directly on demand; this action does not enroll the user in automatic WorkManager processing. A separate confirmation clears the locally saved visual-label index without deleting device media.
+- **Index retention:** disabling periodic jobs does not silently erase previously generated labels. They remain locally stored until the user explicitly clears the index from Search. This distinction is disclosed in the toggle description and opt-in dialog.
+- **Privacy limitation:** app code is local-only for image content; ML Kit may handle technical/diagnostic data under its own terms. Store Data Safety, SDK inventory, device runtime network inspection and the final privacy policy are NOT certified by this change.
+
+### Mandatory device acceptance for A6.4
+
+1. Fresh install on Android with a disposable album: auto-analysis toggle is OFF and no automatic WorkManager job is queued. Selecting a folder alone must not schedule an ML job.
+2. Tap “Analizza foto” in Search while toggle is OFF: one foreground batch (maximum 48) is processed, with no recurring job scheduled; labels persist locally.
+3. Switch ON but cancel/dismiss the explicit confirmation: state stays OFF, no jobs scheduled. Approve on a second attempt: state ON, periodic and bounded one-off jobs may be scheduled according to Android.
+4. Switch OFF after enabling and restart the app (and phone): no new automatic jobs may start. Existing labels remain until manually deleted. Test OS cancellation even with a running task.
+5. Search → delete visual index → confirm: saved labels cleared while original images/videos remain intact; cancel must preserve index. Re-enable only after explicit user action.
+6. Verify all six locales, phone permissions (deny/limited/revoke), 5,060+ media resume, battery/storage constraints, Android logs and SDK network policy. Never use private photos as destructive fixtures.
+
+Unit/widget regression: `test/background_indexer_privacy_test.dart`. The plugin-native WorkManager and photo ML execution cannot be validated by `flutter test` on a Linux host. **PHYSICAL_ACCEPTED / PLAY_READY = NOT_VERIFIED**; PR #12 must remain Draft until device QA and policy review.
