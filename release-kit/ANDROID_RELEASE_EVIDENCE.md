@@ -67,7 +67,10 @@ Non usare il +7 del pubspec come code installato.
 ## Blocco proprietario e Play
 
 Confermare separatamente titolare/supporto e URL privacy; codice max installato
-e Console; fingerprint Play app-signing e upload key, poi autorizzare il dispatch
+e Console; fingerprint Play app-signing e upload key. Il ramo AAB richiede
+anche il fingerprint della chiave di caricamento letto da Play Console e si
+ferma prima di accedere alla keystore se non coincide con quello storico.
+Solo dopo questi controlli, autorizzare il dispatch
 su SHA esatto. Raccogliere effettivo AAB, ispezionare SDK, permessi, ZIP/ELF 16 KB,
 DEX/R8 e provenienza, e verificare aggiornamento in-place con dati sintetici.
 Nessuna firma nuova, deploy, upload Console o rimozione HOLD in questo fascicolo.

@@ -1,5 +1,8 @@
 """Source-only regressions; no Android build, dispatch or production key."""
+import os
+import subprocess
 import sys
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -42,3 +45,31 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("bundletool-all-1.18.3.jar", workflow)
         self.assertIn("sha256sum --check", workflow)
         self.assertNotIn("upload-google-play", workflow)
+
+
+    def test_play_upload_fingerprint_gate_runs_before_signing(self):
+        workflow = (ROOT / ".github/workflows/release-signed.yml").read_text()
+        block = workflow.split("Validate authorized ref", 1)[1]
+        setup = block.split("      - uses: actions/checkout@", 1)[0]
+        self.assertIn("CONSOLE_UPLOAD_CERT_SHA256: ${{ inputs.play_upload_cert_sha256 }}", setup)
+        self.assertNotIn("secrets.", setup)
+        shell = textwrap.dedent(setup.split("        run: |\n", 1)[1])
+        pinned = "f40006cf22c4498e49f35737d050f65d0a0514e3ba8e946a089027aa1044399b"
+        mixed = ":".join(pinned.upper()[i:i+2] for i in range(0, 64, 2))
+        cases = [
+            ("play-aab", pinned, True),
+            ("play-aab", mixed, True),
+            ("play-aab", None, False),
+            ("play-aab", "", False),
+            ("play-aab", "a" * 64, False),
+            ("direct-apk", None, True),
+        ]
+        for kind, cert, allow in cases:
+            with self.subTest(kind=kind, cert=cert):
+                env = dict(os.environ, EXPECTED_SHA="b" * 40, GITHUB_SHA="b" * 40,
+                           KIND=kind, AAB_CODE="2008", OWNER_FLOOR="2007")
+                env.pop("CONSOLE_UPLOAD_CERT_SHA256", None)
+                if cert is not None:
+                    env["CONSOLE_UPLOAD_CERT_SHA256"] = cert
+                result = subprocess.run(["bash", "-c", shell], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, allow, result.stdout)

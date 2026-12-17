@@ -20,6 +20,10 @@ on:
         description: 'Play AAB: maximum versionCode verified in Play Console and installed builds'
         required: false
         type: string
+      play_upload_cert_sha256:
+        description: 'Play AAB: SHA-256 from the Upload key certificate section of Play Console; never a secret'
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -35,6 +39,7 @@ jobs:
           KIND: ${{ inputs.artifact_kind }}
           AAB_CODE: ${{ inputs.bundle_version_code }}
           OWNER_FLOOR: ${{ inputs.confirmed_version_floor }}
+          CONSOLE_UPLOAD_CERT_SHA256: ${{ inputs.play_upload_cert_sha256 }}
         run: |
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
@@ -43,6 +48,11 @@ jobs:
             play-aab)
               [[ "$AAB_CODE" =~ ^[1-9][0-9]{0,9}$ && "$OWNER_FLOOR" =~ ^[1-9][0-9]{0,9}$ ]]
               (( OWNER_FLOOR >= 2007 && AAB_CODE > OWNER_FLOOR && AAB_CODE <= 2100000000 ))
+              CONSOLE_FINGERPRINT="$(printf '%s' "${CONSOLE_UPLOAD_CERT_SHA256:-}" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+              [[ "$CONSOLE_FINGERPRINT" == f40006cf22c4498e49f35737d050f65d0a0514e3ba8e946a089027aa1044399b ]] || {
+                echo "::error::Play Console upload certificate is missing or differs from the verified Gallery Drift stable certificate"
+                exit 1
+              }
               ;;
             *) exit 1 ;;
           esac

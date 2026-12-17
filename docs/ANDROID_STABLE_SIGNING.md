@@ -74,7 +74,12 @@ Il workflow firmato è progettato per dispatch esplicito su main con SHA esatto:
 `direct-apk` mantiene gli split ARM64 storici; `play-aab` produce un bundle
 candidato, non un rilascio o un upload Play. Un merge/push non deve firmare.
 Il certificato del candidato deve corrispondere al fingerprint stabile verificato
-nell'artefatto storico. Una eventuale identità Play diversa è una decisione del
+nell'artefatto storico. Per `play-aab` inserire anche il fingerprint SHA-256
+della sezione **Certificato della chiave di caricamento** di Play Console
+(`play_upload_cert_sha256`, pubblico, non una password); non sostituirlo con
+quello della chiave di firma dell'app. Se assente o diverso, il preflight
+interrompe il job prima del checkout e dell'uso della keystore. `direct-apk`
+non richiede questo input. Una eventuale identità Play diversa è una decisione del
 proprietario con prova di continuità, non un fallback a Debug.
 
 L'APK stabile 0.3.3+7 riporta **versionCode Android 2007**, non 7. Prima del dispatch
@@ -83,3 +88,9 @@ il codice bundle deve essere più alto sia di quel massimo sia di 2007. La chiav
 che firma l'AAB è l'upload key; la firma dell'APK consegnato da Play va confrontata
 separatamente con quella dell'APK già installato. Non disinstallare per testare
 un aggiornamento. Al primo mismatch fermarsi: niente nuova chiave, upload o bypass.
+
+**Custodia:** il repository è pubblico. Un artifact di GitHub Actions non è
+presunto privato, anche quando il download richiede accesso a GitHub.
+Prima di qualsiasi dispatch firmato, il proprietario deve accettare esplicitamente
+questa visibilità oppure usare il percorso di custodia privata già verificato.
+Nessun dispatch è approvato da questa configurazione.
