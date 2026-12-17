@@ -138,7 +138,7 @@ class _GalleryHomeState extends State<GalleryHome>
               children: [
                 Offstage(
                   offstage: checking,
-                  child: ExcludeFocus(excluding: checking, child: guarded),
+                  child: ExcludeFocus(excluding: checking, child: guarded!),
                 ),
                 if (checking) const Center(child: CircularProgressIndicator()),
               ],
