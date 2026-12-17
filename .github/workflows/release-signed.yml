@@ -40,6 +40,7 @@ jobs:
           AAB_CODE: ${{ inputs.bundle_version_code }}
           OWNER_FLOOR: ${{ inputs.confirmed_version_floor }}
           CONSOLE_UPLOAD_CERT_SHA256: ${{ inputs.play_upload_cert_sha256 }}
+          ALLOW_PUBLIC_PLAY_AAB: ${{ vars.GALLERY_ALLOW_PUBLIC_PLAY_AAB_ARTIFACT }}
         run: |
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
@@ -48,6 +49,10 @@ jobs:
             play-aab)
               [[ "$AAB_CODE" =~ ^[1-9][0-9]{0,9}$ && "$OWNER_FLOOR" =~ ^[1-9][0-9]{0,9}$ ]]
               (( OWNER_FLOOR >= 2007 && AAB_CODE > OWNER_FLOOR && AAB_CODE <= 2100000000 ))
+              [[ "${ALLOW_PUBLIC_PLAY_AAB:-}" == 'true' ]] || {
+                echo "::error::Signed Play AAB may be visible on this public repository; no explicit public artifact custody authorization"
+                exit 1
+              }
               CONSOLE_FINGERPRINT="$(printf '%s' "${CONSOLE_UPLOAD_CERT_SHA256:-}" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
               [[ "$CONSOLE_FINGERPRINT" == f40006cf22c4498e49f35737d050f65d0a0514e3ba8e946a089027aa1044399b ]] || {
                 echo "::error::Play Console upload certificate is missing or differs from the verified Gallery Drift stable certificate"

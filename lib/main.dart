@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/painting.dart';
 import 'package:drift_core/drift_core.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'localization.dart';
 import 'services/local_gallery.dart';
+import 'services/media_access_epoch.dart';
 import 'search/combined_search.dart';
 import 'search/visual_index.dart';
 import 'screens/album_settings.dart';
@@ -37,45 +40,117 @@ class GalleryHome extends StatefulWidget {
   @override State<GalleryHome> createState()=>_GalleryHomeState();
 }
 
-class _GalleryHomeState extends State<GalleryHome> {
+class _GalleryHomeState extends State<GalleryHome>
+    with WidgetsBindingObserver {
   final _source=LocalGallery();
   final _visual=VisualIndex();
+  final _accessEpoch = MediaAccessEpoch();
+  final _openViewEpoch = ValueNotifier<int>(0);
+  final _checkingAccess = ValueNotifier<bool>(true);
+  bool _paused = false;
   Set<String> _selected = {};
   Set<String> _favorites = {};
   List<AssetEntity> _assets=[];
   bool _busy=true, _favoritesOnly=false;
   String? _error;
 
-  @override void initState(){super.initState();_visual.load();_refresh();}
+  @override void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_visual.load());
+    unawaited(_refresh());
+  }
 
-  @override void dispose(){_visual.dispose();super.dispose();}
+  @override void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _openViewEpoch.dispose();
+    _checkingAccess.dispose();
+    _visual.dispose();
+    super.dispose();
+  }
 
-  Future<void> _refresh() async {
-    setState(() {_busy=true;_error=null;});
-    try {
-      final selected=await _source.selected();
-      final favorites=await _source.favorites();
-      final access = selected.isNotEmpty ?
-        await _source.permission() : null;
-      final photos=selected.isEmpty ? <AssetEntity>[] :
-        access != null && access.hasAccess ?
-          await _source.selectedPhotos(selected) : <AssetEntity>[];
-      if(!mounted)return;
-      setState((){_selected=selected;_favorites=favorites;_assets=photos;
-        _busy=false;_error=selected.isNotEmpty &&
-          !(access?.hasAccess ?? false) ? GalleryLocale.t('denied') : null;});
-    } catch(e) {
-      if(!mounted)return;
-      setState((){_busy=false;_error='$e';});
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _paused = true;
+      _checkingAccess.value = true;
+      _accessEpoch.begin();
+      _visual.cancel();
+      _source.invalidatePositions();
+      GalleryThumbnailCache.instance.clear();
+    } else if (state == AppLifecycleState.resumed && _paused) {
+      _paused = false;
+      unawaited(_refresh());
     }
   }
 
+  Future<void> _refresh({bool selectionChanged = false}) async {
+    final revision = _accessEpoch.begin();
+    _checkingAccess.value = true;
+    setState(() {_busy=true;_error=null;_assets=[];});
+    GalleryThumbnailCache.instance.clear();
+    _source.invalidatePositions();
+    if (selectionChanged) {
+      _openViewEpoch.value++;
+      _visual.cancel();
+    }
+    try {
+      final selected=await _source.selected();
+      final favorites=await _source.favorites();
+      final access = selected.isNotEmpty ? await _source.permission() : null;
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
+      if (!_accessEpoch.canKeepOpenViews(
+          fullAccess: access == PermissionState.authorized)) {
+        _openViewEpoch.value++;
+      }
+      final photos=selected.isNotEmpty && (access?.hasAccess ?? false)
+          ? await _source.selectedPhotos(selected) : <AssetEntity>[];
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
+      setState((){_selected=selected;_favorites=favorites;_assets=photos;
+        _busy=false;_error=selected.isNotEmpty &&
+          !(access?.hasAccess ?? false) ? GalleryLocale.t('denied') : null;});
+    } catch (e) {
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
+      _accessEpoch.canKeepOpenViews(fullAccess: false);
+      _openViewEpoch.value++;
+      setState((){_busy=false;_assets=[];_error='$e';});
+    } finally {
+      if (mounted && _accessEpoch.isCurrent(revision)) {
+        _checkingAccess.value = false;
+      }
+    }
+  }
+
+  Widget _guardMediaView(int epoch, Widget child, {bool detail = false}) =>
+      ValueListenableBuilder<int>(
+        valueListenable: _openViewEpoch,
+        builder: (context, current, _) {
+          if (current != epoch) {
+            final message = Center(
+              child: Text(GalleryLocale.t('mediaAccessChanged')),
+            );
+            return detail ? Scaffold(appBar: AppBar(), body: message) : message;
+          }
+          return ValueListenableBuilder<bool>(
+            valueListenable: _checkingAccess,
+            child: child,
+            builder: (_, checking, guarded) => Stack(
+              fit: StackFit.expand,
+              children: [
+                Offstage(
+                  offstage: checking,
+                  child: ExcludeFocus(excluding: checking, child: guarded),
+                ),
+                if (checking) const Center(child: CircularProgressIndicator()),
+              ],
+            ),
+          );
+        },
+      );
+
   Future<void> _openSettings() async {
     final changed=await showAlbumSettings(context,_source,_selected);
-    if(mounted && changed==true) {
-      GalleryThumbnailCache.instance.clear();
-      await _refresh();
-    }
+    // Android permission changes persist even if the album sheet is cancelled.
+    if (mounted) await _refresh(selectionChanged: changed == true);
   }
 
   Future<void> _toggleFavorite(AssetEntity photo) async {
@@ -103,23 +178,35 @@ class _GalleryHomeState extends State<GalleryHome> {
   }
 
   Future<void> _openPhoto(AssetEntity photo) async {
+    if (_checkingAccess.value || !_assets.any((x) => x.id == photo.id)) return;
     final origin = _source.positionFor(photo.id);
+    final epoch = _openViewEpoch.value;
     await Navigator.push<void>(context,MaterialPageRoute(
-      builder:(context)=>PhotoDetail(
-        asset: photo,
-        album: origin?.album,
-        initialIndex: origin?.index ?? 0,
-        isFavorite: (asset) => _favorites.contains(asset.id),
-        onFavorite: _toggleFavorite,
-        onTrashed: _onTrashed,
-      )));
+      builder: (context) => _guardMediaView(
+        epoch,
+        PhotoDetail(
+          asset: photo,
+          album: origin?.album,
+          initialIndex: origin?.index ?? 0,
+          isFavorite: (asset) => _favorites.contains(asset.id),
+          onFavorite: _toggleFavorite,
+          onTrashed: _onTrashed,
+        ),
+        detail: true,
+      ),
+    ));
   }
 
   Future<void> _search() async {
+    if (_checkingAccess.value) return;
+    final epoch = _openViewEpoch.value;
     final selected=await showSearch<AssetEntity?>(
       context:context,delegate:_LocalSearch(
-        _assets, _source.albumNameFor, _visual));
-    if(selected!=null && mounted)_openPhoto(selected);
+        _assets, _source.albumNameFor, _visual,
+        (child) => _guardMediaView(epoch, child)));
+    if(selected!=null && mounted && epoch == _openViewEpoch.value) {
+      unawaited(_openPhoto(selected));
+    }
   }
 
   @override Widget build(BuildContext context) {
@@ -184,11 +271,12 @@ class _GalleryHomeState extends State<GalleryHome> {
 }
 
 class _LocalSearch extends SearchDelegate<AssetEntity?> {
-  _LocalSearch(this.assets, this.albumName, this.indexer);
+  _LocalSearch(this.assets, this.albumName, this.indexer, this.guard);
 
   final List<AssetEntity> assets;
   final String Function(String) albumName;
   final VisualIndex indexer;
+  final Widget Function(Widget) guard;
 
   @override List<Widget> buildActions(BuildContext context) => [
     IconButton(onPressed: () => query='', icon: const Icon(Icons.close)),
@@ -201,7 +289,7 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
   @override Widget buildResults(BuildContext context) => buildSuggestions(context);
 
   @override Widget buildSuggestions(BuildContext context) =>
-    AnimatedBuilder(animation: indexer, builder: (context, child) {
+    guard(AnimatedBuilder(animation: indexer, builder: (context, child) {
       final documents = [
         for (final photo in assets)
           PhotoSearchDocument(id: photo.id,
@@ -220,7 +308,7 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
                   style: Theme.of(context).textTheme.titleSmall),
                 Text(indexer.isRunning
                   ? '${GalleryLocale.t('indexing')}: ${indexer.progress} / ${indexer.total}'
-                  : '${GalleryLocale.t('indexed')}: ${indexer.cachedCount} / ${assets.length}',
+                  : '${GalleryLocale.t('indexed')}: ${assets.where((photo) => indexer.isIndexed(photo)).length} / ${assets.length}',
                   style: const TextStyle(fontSize: 11, color: Colors.white60)),
               ])),
             if (indexer.isRunning) TextButton.icon(
@@ -243,7 +331,7 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
           Center(child: Text(GalleryLocale.t('searchHint'),
             textAlign: TextAlign.center)) :
           hits.isEmpty ? Center(child: Text(
-            indexer.cachedCount == 0 ? GalleryLocale.t('indexPrompt') :
+            !assets.any(indexer.isIndexed) ? GalleryLocale.t('indexPrompt') :
               GalleryLocale.t('noResult'), textAlign: TextAlign.center)) :
           ListView.builder(itemCount: hits.length,itemBuilder: (context,index) {
             final hit = hits[index];
@@ -262,5 +350,5 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
             );
           })),
       ]);
-    });
+    }));
 }

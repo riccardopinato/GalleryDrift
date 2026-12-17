@@ -92,7 +92,7 @@ class GalleryThumbnailCache {
       if (bytes != null) _remember(request.asset.id, bytes);
       _inFlight.remove(request.asset.id);
     }
-    if (!request.completer.isCompleted) request.completer.complete(bytes);
+    if (!request.completer.isCompleted) request.completer.complete(request.generation == _generation ? bytes : null);
     _active--;
     _pump();
   }

@@ -74,3 +74,16 @@ Solo dopo questi controlli, autorizzare il dispatch
 su SHA esatto. Raccogliere effettivo AAB, ispezionare SDK, permessi, ZIP/ELF 16 KB,
 DEX/R8 e provenienza, e verificare aggiornamento in-place con dati sintetici.
 Nessuna firma nuova, deploy, upload Console o rimozione HOLD in questo fascicolo.
+
+## Inventario SDK da convalidare sul candidato commerciale
+
+| Evidenza | Bozza precompilabile / limite |
+| --- | --- |
+| [Job riferimento](https://github.com/riccardopinato/GalleryDrift/actions/runs/50098544370/job/154463654014) risolve `google_mlkit_image_labeling 0.15.0` e `google_mlkit_commons 0.12.0`. I rispettivi [archivi upstream](https://pub.dev/packages/google_mlkit_image_labeling/versions/0.15.0) e [commons](https://pub.dev/packages/google_mlkit_commons/versions/0.12.0) dichiarano ML Kit bundled image-labeling 17.0.9, custom image-labeling 17.0.3, linkfirebase 17.0.0, vision-common 17.3.0. | Il codice invoca il modello bundled normale con miniature locali; non attiva modelli custom/Firebase remoti. La presenza delle librerie transitive non implica uso di quei percorsi. |
+| APK QA: componenti DataTransport, Installations, Firebase provider e ricevitori nel manifest. Il report della configurazione Gradle `releaseRuntimeClasspath` è salvato nello stesso artifact di evidenza P2 dalla CI Android. | Distinguere dipendenza presente da flusso effettivamente esercitato. Nel profilo QA verificare avvio, nessuna scansione, scansione manuale e ritorno online. Non sostituire la verifica del bundle commerciale con il report QA. |
+| [Dichiarazione SDK di Google](https://developers.google.com/ml-kit/android-data-disclosure): metriche SDK anche per modelli bundled. | In bozza mettere in revisione **identificatori di installazione** e **diagnostica/interazioni app** per analisi/diagnostica, con dati cifrati in transito secondo Google. L'input immagine passa al modello locale; non assumere esportazione delle foto o assenza totale di raccolta. Finalizzare risposte e qualificazione raccolta/condivisione/dati obbligatori solo dopo riconciliazione SDK/versione, traffico e configurazione del candidato. |
+| Main: Android MediaStore tramite plugin image-only e flusso di spostamento singola foto con conferma; nessun browser del cestino, ripristino o cancellazione definitiva in-app. | Listing main limitato a questi flussi. La Draft #12 non è integrata. Sovrapposizioni di sorgente con #12 richiedono riconciliazione separata e nuova prova esatta, senza promuovere o rimuovere HOLD. |
+
+Il controllo del ritorno in primo piano e delle risposte tardive è verificabile
+con regressioni; non sostituisce le quattro prove fisiche full/partial/denied/revoked
+con foto sintetiche su Android 14+. Nessun dato personale usato.

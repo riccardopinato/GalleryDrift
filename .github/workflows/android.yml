@@ -136,11 +136,25 @@ jobs:
           p.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
           print("P2_DEX_REPORT_SOURCE_ONLY", report["source_sha"], report["dex_uncompressed_bytes_local"])
           PY
+      - name: Record resolved Android runtime SDKs (source-bound, no Play authority)
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT="$GITHUB_WORKSPACE/build/p2-evidence/android-runtime-sdk.txt"
+          {
+            printf 'source_sha=%s\n' "$GITHUB_SHA"
+            printf 'authority=QA_DEPENDENCY_INVENTORY_NOT_NETWORK_OBSERVATION\n'
+            (cd android && ./gradlew --no-daemon :app:dependencies --configuration releaseRuntimeClasspath)
+          } > "$REPORT"
+          grep -q 'com.google.mlkit:image-labeling:' "$REPORT"
+          grep -q 'com.google.android.datatransport:' "$REPORT"
       - name: Upload P2 DEX evidence (internal APK, no Play authority)
         uses: actions/upload-artifact@v4
         with:
           name: GalleryDrift-P2-DEX-source-only-${{ github.sha }}
-          path: build/p2-evidence/dex-report.json
+          path: |
+            build/p2-evidence/dex-report.json
+            build/p2-evidence/android-runtime-sdk.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

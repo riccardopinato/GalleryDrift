@@ -93,4 +93,11 @@ un aggiornamento. Al primo mismatch fermarsi: niente nuova chiave, upload o bypa
 presunto privato, anche quando il download richiede accesso a GitHub.
 Prima di qualsiasi dispatch firmato, il proprietario deve accettare esplicitamente
 questa visibilità oppure usare il percorso di custodia privata già verificato.
+La lane `play-aab` si ferma prima del checkout se manca l'autorizzazione
+separata del titolare, espressa dalla variabile repository
+`GALLERY_ALLOW_PUBLIC_PLAY_AAB_ARTIFACT=true`. La variabile non è un segreto,
+non viene impostata da questa PR e non autorizza da sola il dispatch.
+`direct-apk` mantiene il suo comportamento storico.
+Se il titolare non accetta la visibilità pubblica, lasciare questa lane
+bloccata e verificare una custodia privata già esistente.
 Nessun dispatch è approvato da questa configurazione.

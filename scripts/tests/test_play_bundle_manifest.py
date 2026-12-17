@@ -67,9 +67,33 @@ class ManifestTest(unittest.TestCase):
         for kind, cert, allow in cases:
             with self.subTest(kind=kind, cert=cert):
                 env = dict(os.environ, EXPECTED_SHA="b" * 40, GITHUB_SHA="b" * 40,
-                           KIND=kind, AAB_CODE="2008", OWNER_FLOOR="2007")
+                           KIND=kind, AAB_CODE="2008", OWNER_FLOOR="2007",
+                           ALLOW_PUBLIC_PLAY_AAB="true")
                 env.pop("CONSOLE_UPLOAD_CERT_SHA256", None)
                 if cert is not None:
                     env["CONSOLE_UPLOAD_CERT_SHA256"] = cert
+                result = subprocess.run(["bash", "-c", shell], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, allow, result.stdout)
+
+
+    def test_public_artifact_default_is_blocked_for_aab_only(self):
+        workflow = (ROOT / ".github/workflows/release-signed.yml").read_text()
+        setup = workflow.split("Validate authorized ref", 1)[1].split(
+            "      - uses: actions/checkout@", 1)[0]
+        self.assertIn("ALLOW_PUBLIC_PLAY_AAB: ${{ vars.GALLERY_ALLOW_PUBLIC_PLAY_AAB_ARTIFACT }}", setup)
+        shell = textwrap.dedent(setup.split("        run: |\n", 1)[1])
+        for kind, permission, allow in [
+            ("play-aab", "", False),
+            ("play-aab", "false", False),
+            ("play-aab", "yes", False),
+            ("play-aab", "true", True),
+            ("direct-apk", "", True),
+        ]:
+            with self.subTest(kind=kind, permission=permission):
+                env = dict(os.environ, EXPECTED_SHA="b" * 40, GITHUB_SHA="b" * 40,
+                           KIND=kind, AAB_CODE="2008", OWNER_FLOOR="2007",
+                           ALLOW_PUBLIC_PLAY_AAB=permission,
+                           CONSOLE_UPLOAD_CERT_SHA256=
+                           "f40006cf22c4498e49f35737d050f65d0a0514e3ba8e946a089027aa1044399b")
                 result = subprocess.run(["bash", "-c", shell], env=env, capture_output=True)
                 self.assertEqual(result.returncode == 0, allow, result.stdout)
