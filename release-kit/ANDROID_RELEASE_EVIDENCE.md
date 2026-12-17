@@ -1,0 +1,73 @@
+# Gallery Drift — fascicolo Android preliminare, NO-GO
+
+Main verificato: `a55e315a45e266caeec100d505a8005a545171c9`. Il candidato
+testato dalla CI su main è 0.3.3, min 24 / target 36,
+`com.riccardopinato.gallerydrift`, APK ARM64 code **2007**.
+Non usare il +7 del pubspec come code installato.
+
+| Prova verificata | Tipo e risultato |
+| --- | --- |
+| [APK main CI](https://github.com/riccardopinato/GalleryDrift/actions/runs/48762701358/artifacts/16511980376) | APK SHA-256 `1431096d5a32d0206eab5d18bbe4e1931269872b592cbe28fddac951aa8da660`; certificato Android Debug `006bf76aac19db412fd52772dd707dc80f44043f32ecd7c5cc94a6f65835a6b4`; non è un aggiornamento dell'APK stabile. |
+| [APK stabile storico](https://github.com/riccardopinato/GalleryDrift/actions/runs/44975515087/artifacts/14735661492) | SHA-256 `368d057534cd19fd74f4e4b6950cb83f699fa3f597392cb3056f6147d2377740`; cert `f40006cf22c4498e49f35737d050f65d0a0514e3ba8e946a089027aa1044399b`; stessa identità e stesso code 2007. Non prova chiave Play o installazione in-place. |
+| [Draft #12](https://github.com/riccardopinato/GalleryDrift/pull/12) | Head `9879d081a2acdc32bbd64817f4cf2c7038b71d0c`; Android e Play paperwork verdi. Cestino con consultazione/ripristino ed eliminazione permanente e indicizzazione in background opt-in **non** sono nel main. Non dichiararli nel listing main. |
+
+## Bozza costituzione Data Safety e privacy
+
+- Le foto sono gestite su dispositivo dal codice app: l'app legge gli album
+  autorizzati, crea miniature e può produrre etichette in locale. Preferenze,
+  album, preferiti, identificativi foto e indice derivato risiedono sul dispositivo.
+  Il modello di labeling è bundled nell'APK QA. L'analisi non è un servizio cloud
+  per le foto. Non usare questa formulazione come dichiarazione zero-dati:
+  [ML Kit documenta metriche SDK](https://developers.google.com/ml-kit/android-data-disclosure).
+- Il manifest finale dell'APK QA dichiara `READ_MEDIA_IMAGES`,
+  `READ_MEDIA_VISUAL_USER_SELECTED` e `READ_EXTERNAL_STORAGE` limitato a 32;
+  non dichiara `READ_MEDIA_VIDEO`, `ACCESS_MEDIA_LOCATION` o
+  `MANAGE_EXTERNAL_STORAGE`. I componenti incorporati dichiarano rete,
+  WAKE_LOCK, C2DM, trasporto dati e componenti Google. La presenza non prova
+  traffico effettivo. Rilevare coordinate SDK e Data Safety per ciascuna nel
+  dependency report Gradle dell'AAB candidato: identificativi, diagnostica e
+  interazioni da classificare secondo versione e osservazione, non assumere
+  né assenza né raccolta indiscriminata di foto.
+- Il manifest compilato non esplicita `allowBackup`, `fullBackupContent` o
+  `dataExtractionRules`. Distinguere backup Android e trasferimento OEM da
+  sincronizzazione app; misurare su profilo QA prima di promettere retention
+  o dati esclusivamente locali. App senza account sull'head esaminato.
+- Giustificazione permesso immagini da validare: apertura ripetuta di album
+  autorizzati, enumerazione per album e refresh paginato sono funzioni centrali;
+  una selezione una tantum del Photo Picker non dimostra lo stesso flusso.
+  Dimostrare anche modalità parziale e negata, non chiedere accesso generico
+  ai file. [Dichiarazione Play: foto e video](https://support.google.com/googleplay/android-developer/answer/16935362).
+- Bozza informativa da rifinire dopo prove: «Gallery Drift accede alle immagini
+  consentite da Android per visualizzare gli album selezionati. Puoi cambiare
+  l'accesso dalle impostazioni di Android e cancellare l'indice visivo
+  dall'app. L'analisi delle immagini avviene sul dispositivo; i componenti
+  del fornitore possono elaborare metriche tecniche, da dettagliare dopo
+  verifica. Backup Android e trasferimento su nuovo dispositivo dipendono
+  dalle impostazioni e dalla versione di sistema.» Titolare, contatto, URL HTTPS
+  e pratiche confermate restano condizioni per la versione pubblicabile.
+
+## Prove fisiche da raccogliere (nessuna eseguita)
+
+1. Android API 34+ con foto sintetiche A/B in due album: negare accesso, dare
+   accesso solo ad A, poi cambiare a B in Settings e tornare all'app. Su canvas,
+   ricerca, preferiti e miniature verificare che file non autorizzati non
+   compaiano, anche dopo resume, nuovo avvio e indice preesistente. Se rimane
+   una miniatura o etichetta fuori scope, bloccare il candidato.
+2. API 30–33 con album sintetici: conferma MediaStore, rifiuto (nessun effetto),
+   consenso e verifica della singola foto nel cestino di sistema, non perdita di
+   dati. Restore e operazioni definitive della #12 si verificano separatamente,
+   soltanto su fixture sacrificabili e senza toccare il rullino reale.
+3. ML Kit: etichettare dataset sintetico/noto con e senza connessione, controllare
+   falsi positivi e negativi, tempo e memoria, annullamento, cancellazione indice
+   e task interrotto. Nessun caricamento di media personali. Per #12 riutilizzare
+   i 32 casi del runbook A6.3, non dichiararne l'accettazione qui.
+4. Approvare screenshot reali canvas, album/impostazioni, ricerca e dettaglio
+   usando immagini sintetiche/licenziate; nessuna schermata della #12 in listing main.
+
+## Blocco proprietario e Play
+
+Confermare separatamente titolare/supporto e URL privacy; codice max installato
+e Console; fingerprint Play app-signing e upload key, poi autorizzare il dispatch
+su SHA esatto. Raccogliere effettivo AAB, ispezionare SDK, permessi, ZIP/ELF 16 KB,
+DEX/R8 e provenienza, e verificare aggiornamento in-place con dati sintetici.
+Nessuna firma nuova, deploy, upload Console o rimozione HOLD in questo fascicolo.

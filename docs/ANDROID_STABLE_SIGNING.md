@@ -30,7 +30,7 @@ In **Settings → Secrets and variables → Actions → Repository secrets** cre
 In **Repository variables** crea `ANDROID_CERT_SHA256` con il fingerprint SHA-256 mostrato da `keytool -list -v` (dato pubblico). Imposta ciascuna voce nel repository di questa specifica app; se le chiavi sono diverse, i valori saranno diversi.
 
 ## Compilazione manuale
-Apri Actions → **Gallery Drift — stable signed APK** → Run workflow sulla versione `main`. Il workflow fallisce se secret o fingerprint mancano o se il certificato dell'APK non coincide. L'APK viene distribuito solo come artifact GitHub Actions, non su Google Play.
+Solo dopo autorizzazione, apri Actions → **Gallery Drift — stable signed Android candidate** → Run workflow su `main` e inserisci lo SHA esatto verificato. Seleziona `direct-apk` per lo split APK storico. Il workflow fallisce se secret o fingerprint mancano o se il certificato dell'APK non coincide. L'APK viene distribuito solo come artifact GitHub Actions, non su Google Play.
 
 ## Verifica aggiornamento
 Aggiornamento possibile solo con `applicationId` uguale, SHA-256 certificato compatibile, `versionCode` maggiore. Testa installazione senza disinstallare dopo aver creato la prima release firmata con questa keystore. Per versioni Play App Signing il certificato del download da Play può differire dalla chiave upload.
@@ -67,3 +67,19 @@ con la keystore di produzione invariata. Gli APK split hanno un versionCode
 specifico per ABI e tutte le future versioni ARM64 devono continuare
 a usare la stessa modalità (o versionCode crescenti).
 Per altri processori servono APK compatibili separati e verificati.
+
+## Candidato Play AAB — percorso separato, non attivato
+
+Il workflow firmato è progettato per dispatch esplicito su main con SHA esatto:
+`direct-apk` mantiene gli split ARM64 storici; `play-aab` produce un bundle
+candidato, non un rilascio o un upload Play. Un merge/push non deve firmare.
+Il certificato del candidato deve corrispondere al fingerprint stabile verificato
+nell'artefatto storico. Una eventuale identità Play diversa è una decisione del
+proprietario con prova di continuità, non un fallback a Debug.
+
+L'APK stabile 0.3.3+7 riporta **versionCode Android 2007**, non 7. Prima del dispatch
+il proprietario conferma il codice massimo su dispositivi/canali/Play Console;
+il codice bundle deve essere più alto sia di quel massimo sia di 2007. La chiave
+che firma l'AAB è l'upload key; la firma dell'APK consegnato da Play va confrontata
+separatamente con quella dell'APK già installato. Non disinstallare per testare
+un aggiornamento. Al primo mismatch fermarsi: niente nuova chiave, upload o bypass.
