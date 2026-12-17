@@ -111,6 +111,7 @@ class VisualIndex extends ChangeNotifier {
             errors++;
           } else {
             await tmp.writeAsBytes(bytes, flush:true);
+            if (_cancel || revision != _requestEpoch) break;
             final labels = await labeler.processImage(
               InputImage.fromFilePath(tmp.path));
             if (_cancel) break;
