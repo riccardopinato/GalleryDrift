@@ -96,11 +96,14 @@ class VisualIndex extends ChangeNotifier {
     }).toList();
     total = work.length;
     _emit();
-    final cache = await getTemporaryDirectory();
-    final tmp = File('${cache.path}/gallerydrift_mlkit_input.jpg');
-    final labeler = ImageLabeler(
-      options: ImageLabelerOptions(confidenceThreshold: 0.45));
+    File? cleanupInput;
+    ImageLabeler? cleanupLabeler;
     try {
+      final cache = await getTemporaryDirectory();
+      if (_cancel || revision != _requestEpoch) return;
+      final tmp = cleanupInput = File('${cache.path}/gallerydrift_mlkit_input.jpg');
+      final labeler = cleanupLabeler = ImageLabeler(
+        options: ImageLabelerOptions(confidenceThreshold: 0.45));
       for (final asset in work) {
         if (_cancel) break;
         try {
@@ -131,12 +134,33 @@ class VisualIndex extends ChangeNotifier {
           _emit();
         }
       }
+    } catch (_) {
+      errors++;
     } finally {
-      await labeler.close();
-      if (await tmp.exists()) await tmp.delete();
-      await _persist();
-      _running = false;
-      _emit();
+      // One failure must not stop subsequent cleanup, persistence or the
+      // state reset that re-enables Analyze and Clear.
+      try {
+        final labeler = cleanupLabeler;
+        final tmp = cleanupInput;
+        if (labeler != null) await _finishStep(labeler.close);
+        if (tmp != null) {
+          await _finishStep(() async {
+            if (await tmp.exists()) await tmp.delete();
+          });
+        }
+        if (labeler != null) await _finishStep(_persist);
+      } finally {
+        _running = false;
+        _emit();
+      }
+    }
+  }
+
+  Future<void> _finishStep(Future<void> Function() step) async {
+    try {
+      await step();
+    } catch (_) {
+      errors++;
     }
   }
 
