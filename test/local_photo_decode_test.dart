@@ -73,10 +73,21 @@ void main() {
     final original = _ControlledPhoto('original');
     final skipped = _ControlledPhoto('skipped');
     final current = _ControlledPhoto('current');
-    Future<void> show(AssetEntity photo) =>
-        tester.pumpWidget(MaterialApp(home: LocalPhoto(asset: photo)));
+    final selected = ValueNotifier<AssetEntity>(original);
+    addTearDown(selected.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: ValueListenableBuilder<AssetEntity>(
+        valueListenable: selected,
+        builder: (_, photo, child) => LocalPhoto(asset: photo),
+      ),
+    ));
+    final rowState = tester.state(find.byType(LocalPhoto));
+    Future<void> show(AssetEntity photo) async {
+      selected.value = photo;
+      await tester.pump();
+      expect(tester.state(find.byType(LocalPhoto)), same(rowState));
+    }
 
-    await show(original);
     original.result.complete(Uint8List.fromList(png));
     await tester.pump();
     expect(find.byType(Image), findsOneWidget);
@@ -93,7 +104,10 @@ void main() {
 
     final currentBytes = Uint8List.fromList(png);
     current.result.complete(currentBytes);
-    await tester.pump();
+    // The platform result must travel through the cache's asynchronous
+    // completer and FutureBuilder before the replacement frame is visible.
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
     final fitted =
         tester.widget<Image>(find.byType(Image)).image as ResizeImage;
     expect((fitted.imageProvider as MemoryImage).bytes, same(currentBytes));
