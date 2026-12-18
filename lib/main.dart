@@ -310,6 +310,10 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
                   ? '${GalleryLocale.t('indexing')}: ${indexer.progress} / ${indexer.total}'
                   : '${GalleryLocale.t('indexed')}: ${assets.where((photo) => indexer.isIndexed(photo)).length} / ${assets.length}',
                   style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                if (!indexer.isRunning && indexer.errors > 0)
+                  Text(GalleryLocale.t('error'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.error)),
               ])),
             if (indexer.isRunning) TextButton.icon(
               onPressed: indexer.cancel, icon: const Icon(Icons.stop),
