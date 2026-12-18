@@ -23,3 +23,10 @@ Nessun gate PASS e nessun provider Play certificato; flags source-only {"account
 ## P2 — drafting source-only (10/12/2026)
 
 La documentazione presente su `main` include già il dialogo di privacy in `lib/screens/album_settings.dart`. Nel manifest P2 il percorso è dichiarato per rendere verificabile la **sola esistenza del codice**: nessun collegamento a Privacy Policy pubblica o controllo su telefono è stato certificato. La bozza bilingue `release-kit/PLAY_LISTING_DRAFT.md` è riferita alle sole funzioni di `main`, soggetta ad approvazione del titolare e QA fisica. I gate `privacy_in_app` e `store_listing` restano NOT_VERIFIED.
+
+## Evidenza candidato e Data Safety
+
+Vedi [fascicolo Android preliminare](ANDROID_RELEASE_EVIDENCE.md), con package,
+versionCode reale, certificato storico, manifest compilato e QA non eseguito.
+La dichiarazione finale resta NO-GO finché non è costruito e verificato l'AAB
+autorizzato e non sono disponibili le evidenze fisiche.

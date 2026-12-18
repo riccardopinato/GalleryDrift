@@ -18,6 +18,12 @@ class LocalGallery {
   /// Album position of each canvas image, captured while loading its selected
   /// folder. Duplicate assets belong to the first selected album encountered.
   final Map<String, AlbumPosition> _positions = {};
+  int _positionEpoch = 0;
+
+  void invalidatePositions() {
+    _positionEpoch++;
+    _positions.clear();
+  }
 
   AlbumPosition? positionFor(String assetId) => _positions[assetId];
 
@@ -72,7 +78,9 @@ class LocalGallery {
   /// on very large galleries. The album detail viewer independently pages
   /// through the FULL folder using MediaStore range queries.
   Future<List<AssetEntity>> selectedPhotos(Set<String> selectedIds) async {
-    _positions.clear();
+    invalidatePositions();
+    final revision = _positionEpoch;
+    final positions = <String, AlbumPosition>{};
     if (selectedIds.isEmpty) return [];
     final paths = await albums();
     final result = <AssetEntity>[];
@@ -85,13 +93,15 @@ class LocalGallery {
           final item = chunk[i];
           if (seen.add(item.id)) {
             result.add(item);
-            _positions[item.id] = AlbumPosition(
+            positions[item.id] = AlbumPosition(
               album: path, index: page * 100 + i);
           }
         }
         if (chunk.length < 100) break;
       }
     }
+    if (revision != _positionEpoch) return [];
+    _positions.addAll(positions);
     return result;
   }
 }

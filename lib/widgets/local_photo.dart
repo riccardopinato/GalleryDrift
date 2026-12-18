@@ -21,7 +21,7 @@ class LocalPhoto extends StatefulWidget {
         bytes,
         fit: contain ? BoxFit.contain : BoxFit.cover,
         cacheWidth: contain ? detailDecodeWidth : tileDecodeWidth,
-        gaplessPlayback: true,
+        gaplessPlayback: false,
         filterQuality: FilterQuality.low,
       );
 
@@ -62,7 +62,10 @@ class _LocalPhotoState extends State<LocalPhoto> {
     return FutureBuilder<Uint8List?>(
     future: _thumbnail,
     builder: (context, snapshot) {
-      if (!snapshot.hasData || snapshot.data == null) {
+      // FutureBuilder retains old data while a recycled row loads another
+      // asset. A pending thumbnail must never borrow the previous image.
+      if (snapshot.connectionState != ConnectionState.done ||
+          !snapshot.hasData) {
         return const ColoredBox(color: Color(0xFF24232A),
           child: Center(child: Icon(Icons.image_outlined,
             color: Colors.white24)));

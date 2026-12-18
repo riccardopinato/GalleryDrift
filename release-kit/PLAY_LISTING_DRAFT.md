@@ -15,7 +15,7 @@ Gallery Drift ti permette di esplorare le foto del telefono in un canvas visivo 
 
 Apri una foto per consultarla, scorri le immagini della stessa cartella, salva i preferiti e cerca per nome di file o cartella. Puoi avviare facoltativamente un'analisi sul dispositivo per cercare oggetti e categorie comuni nelle foto selezionate. L'indice visivo può essere cancellato dalle impostazioni di ricerca.
 
-Su Android puoi richiedere lo spostamento di una foto nel cestino del dispositivo, dopo conferma esplicita. Le autorizzazioni e le conferme dipendono dalla versione Android e dal dispositivo.
+Su Android puoi richiedere lo spostamento di una foto nel cestino del dispositivo, dopo conferma esplicita. Le autorizzazioni e le conferme dipendono dalla versione Android e dal dispositivo. Questa versione non offre un cestino interno per sfogliare, ripristinare o eliminare definitivamente le foto.
 
 Gallery Drift è un prodotto autonomo per le fotografie personali: non è una galleria di musei e non è un servizio di sincronizzazione cloud. Attualmente il codice esaminato non include acquisti in-app né annunci.
 
@@ -30,7 +30,7 @@ Gallery Drift lets you explore photos stored on your phone using an infinite vis
 
 Open a photo to see its details, browse other images in the same album, save local favorites and search by filename or album. An optional, user-started on-device visual index can help you find common objects and categories in the selected photos. You can clear the visual index.
 
-On Android, you can request to move a photo to your device's trash after an explicit confirmation. System permissions and confirmations depend on your Android device.
+On Android, you can request to move a photo to your device's trash after an explicit confirmation. System permissions and confirmations depend on your Android device. This version does not include an in-app trash browser, restore or permanent delete.
 
 Gallery Drift is a separate app for your personal photo library, not a museum artwork viewer or cloud-sync service. The inspected source currently has no active in-app purchases or advertisements.
 

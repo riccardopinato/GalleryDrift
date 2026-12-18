@@ -15,12 +15,14 @@ class VisualIndex extends ChangeNotifier {
   bool _running = false;
   bool _cancel = false;
   bool _disposed = false;
+  int _requestEpoch = 0;
   int progress = 0;
   int total = 0;
   int errors = 0;
 
   bool get isRunning => _running;
-  int get cachedCount => _entries.length;
+  bool isIndexed(AssetEntity asset) =>
+      _entries[asset.id]?.revision == asset.modifiedDateTime.millisecondsSinceEpoch;
 
   void _emit() { if (!_disposed) notifyListeners(); }
 
@@ -78,8 +80,10 @@ class VisualIndex extends ChangeNotifier {
   }
 
   Future<void> index(List<AssetEntity> selectedPhotos) async {
-    if (_running) return;
+    if (_running || _disposed) return;
+    final revision = _requestEpoch;
     await load();
+    if (_running || _disposed || revision != _requestEpoch) return;
     _running = true; _cancel = false; errors = 0; progress = 0;
     // Only the currently selected album bootstrap is indexed. The gallery
     // viewer may page beyond 800; a full-library discovery pass is separate.
@@ -102,12 +106,15 @@ class VisualIndex extends ChangeNotifier {
         try {
           final bytes = await asset.thumbnailDataWithSize(
             const ThumbnailSize(384,384), quality: 83);
+          if (_cancel) break;
           if (bytes == null || bytes.isEmpty) {
             errors++;
           } else {
             await tmp.writeAsBytes(bytes, flush:true);
+            if (_cancel || revision != _requestEpoch) break;
             final labels = await labeler.processImage(
               InputImage.fromFilePath(tmp.path));
+            if (_cancel) break;
             _entries[asset.id] = _Record(
               asset.modifiedDateTime.millisecondsSinceEpoch,
               labels.where((label) => label.confidence >= 0.45)
@@ -133,7 +140,10 @@ class VisualIndex extends ChangeNotifier {
     }
   }
 
-  void cancel() { _cancel = true; }
+  void cancel() {
+    _requestEpoch++;
+    _cancel = true;
+  }
 
   Future<void> clear() async {
     cancel();

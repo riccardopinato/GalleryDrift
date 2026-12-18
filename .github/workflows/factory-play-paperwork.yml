@@ -1,7 +1,7 @@
 name: Factory Play paperwork preflight
 on:
   pull_request:
-    paths: ["release-kit/**", "README.md", "scripts/tests/test_store_listing_draft.py", ".github/workflows/factory-play-paperwork.yml"]
+    paths: ["release-kit/**", "README.md", "scripts/tests/test_store_listing_draft.py", "scripts/tests/test_play_bundle_manifest.py", "scripts/verify_play_bundle_manifest.py", "scripts/VerifyBundleSigning.java", ".github/workflows/release-signed.yml", ".github/workflows/factory-play-paperwork.yml"]
   push:
     branches: [main]
     paths: ["release-kit/**", ".github/workflows/factory-play-paperwork.yml"]
@@ -18,3 +18,5 @@ jobs:
       - run: python3 /tmp/check_manifest.py release-kit/manifest.json
       - name: Validate source-only bilingual listing draft (not Play approval)
         run: python3 -m unittest discover -s scripts/tests -p 'test_store_listing_draft.py'
+      - name: Validate source-only AAB policy (no signing or Android build)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_play_bundle_manifest.py'

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../localization.dart';
 import '../services/local_gallery.dart';
+import '../services/media_access_epoch.dart';
 
 Future<bool?> showAlbumSettings(BuildContext context, LocalGallery source,
     Set<String> current) => showModalBottomSheet<bool>(
@@ -16,45 +19,70 @@ class _AlbumSettings extends StatefulWidget {
   @override State<_AlbumSettings> createState() => _AlbumSettingsState();
 }
 
-class _AlbumSettingsState extends State<_AlbumSettings> {
+class _AlbumSettingsState extends State<_AlbumSettings>
+    with WidgetsBindingObserver {
   late final Set<String> _selected = {...widget.selected};
   List<AssetPathEntity> _albums = [];
+  final _accessEpoch = MediaAccessEpoch();
+  bool _paused = false;
   bool _busy = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _readAccessible();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_readAccessible());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _paused = true;
+      _accessEpoch.begin();
+      setState(() { _albums = []; _error = null; _busy = true; });
+    } else if (state == AppLifecycleState.resumed && _paused) {
+      _paused = false;
+      unawaited(_readAccessible());
+    }
   }
 
   Future<void> _readAccessible() async {
-    setState(() => _busy = true);
+    final revision = _accessEpoch.begin();
+    setState(() { _albums = []; _error = null; _busy = true; });
     try {
       final state = await widget.source.permission();
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
       final albums = state.hasAccess ? await widget.source.albums() :
           <AssetPathEntity>[];
-      if (!mounted) return;
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
       setState(() { _albums = albums; _error = state.hasAccess ? null :
         GalleryLocale.t('denied'); _busy = false; });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
       setState(() { _error = error.toString(); _busy = false; });
     }
   }
 
   Future<void> _request() async {
-    setState(() => _busy = true);
+    final revision = _accessEpoch.begin();
+    setState(() { _albums = []; _error = null; _busy = true; });
     try {
       final state = await widget.source.askPermission();
-      if (!mounted) return;
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
       if (state.hasAccess) {
         await _readAccessible();
       } else {
         setState(() { _busy = false; _error = GalleryLocale.t('denied'); });
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
       setState(() { _busy = false; _error = error.toString(); });
     }
   }
