@@ -1,8 +1,28 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gallerydrift/services/gallery_thumbnail_cache.dart';
 import 'package:gallerydrift/widgets/local_photo.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+class _ControlledPhoto extends AssetEntity {
+  _ControlledPhoto(String id)
+    : super(id: id, typeInt: 1, width: 10, height: 10);
+
+  final result = Completer<Uint8List?>();
+
+  @override
+  Future<Uint8List?> thumbnailDataWithSize(
+    ThumbnailSize size, {
+    ThumbnailFormat format = ThumbnailFormat.jpeg,
+    int quality = 100,
+    PMProgressHandler? progressHandler,
+    PMCancelToken? cancelToken,
+    int frame = 0,
+  }) => result.future;
+}
 
 void main() {
   // A tiny valid PNG is sufficient: the test verifies the decode request,
@@ -41,5 +61,41 @@ void main() {
     expect((provider as ResizeImage).width, LocalPhoto.detailDecodeWidth);
     expect(image.fit, BoxFit.contain);
     expect(LocalPhoto.detailDecodeWidth, greaterThan(LocalPhoto.tileDecodeWidth));
+  });
+
+  testWidgets('a recycled search row never displays the previous asset', (
+    tester,
+  ) async {
+    final cache = GalleryThumbnailCache.instance;
+    cache.clear();
+    addTearDown(cache.clear);
+
+    final original = _ControlledPhoto('original');
+    final skipped = _ControlledPhoto('skipped');
+    final current = _ControlledPhoto('current');
+    Future<void> show(AssetEntity photo) =>
+        tester.pumpWidget(MaterialApp(home: LocalPhoto(asset: photo)));
+
+    await show(original);
+    original.result.complete(Uint8List.fromList(png));
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+
+    // Search results change while a ListView keeps the same element at index 0.
+    await show(skipped);
+    expect(find.byType(Image), findsNothing);
+    expect(find.byIcon(Icons.image_outlined), findsOneWidget);
+
+    await show(current);
+    skipped.result.complete(Uint8List.fromList(png));
+    await tester.pump();
+    expect(find.byType(Image), findsNothing);
+
+    final currentBytes = Uint8List.fromList(png);
+    current.result.complete(currentBytes);
+    await tester.pump();
+    final fitted =
+        tester.widget<Image>(find.byType(Image)).image as ResizeImage;
+    expect((fitted.imageProvider as MemoryImage).bytes, same(currentBytes));
   });
 }
