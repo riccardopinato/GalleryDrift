@@ -87,3 +87,17 @@ Nessuna firma nuova, deploy, upload Console o rimozione HOLD in questo fascicolo
 Il controllo del ritorno in primo piano e delle risposte tardive è verificabile
 con regressioni; non sostituisce le quattro prove fisiche full/partial/denied/revoked
 con foto sintetiche su Android 14+. Nessun dato personale usato.
+
+## Evidenza incrementale post-merge #32 — 21/12/2026
+
+Sorgente `1f5b3b9fd68d796f27d1d5a6d25ca68a1263e873`, [job Android](https://github.com/riccardopinato/GalleryDrift/actions/runs/50782564666/job/156712390061) verde. [APK ARM64 QA](https://github.com/riccardopinato/GalleryDrift/actions/runs/50782564666/artifacts/17430082820) e [inventario SDK/DEX](https://github.com/riccardopinato/GalleryDrift/actions/runs/50782564666/artifacts/17428714608): SHA-256 degli archivi verificati sui byte scaricati e CRC ZIP validi. L'APK Release-mode è **firmato Debug** (verifica nel job); non sostituisce il signer storico né costituisce un candidato per Play. APK: 31.556.751 byte, SHA-256 `bccf61c5adb2b0fae2b05bf1e33291afeb6dd78a2a686bd227efa8c0a1998b74`.
+
+| Controllo sul binario exact-main | Esito e limite |
+| --- | --- |
+| Identità e versione | `com.riccardopinato.gallerydrift`, 0.3.3/code **2007**, min 24 / target 36. È una prova QA; prima della firma commerciale serve un code valido rispetto allo storico Console **e** a quello distribuito, oltre alla verifica dei certificati. |
+| ABI / 16 KiB | Solo ARM64. Cinque librerie native non compresse, tutte con offset ZIP multiplo di 16 KiB; tutti i 16 segmenti ELF `PT_LOAD` con allineamento e congruenza almeno 16 KiB. Verifica statica dell'APK; né AAB commerciale né runtime a 16 KiB collaudati. |
+| DEX | Uno, 2.466.648 byte non compressi. Non equivale alla dimensione di download Play. |
+| Accesso foto | Manifest compilato: `READ_MEDIA_IMAGES`, `READ_MEDIA_VISUAL_USER_SELECTED` e `READ_EXTERNAL_STORAGE` con max SDK 32. Assenti `READ_MEDIA_VIDEO`, `ACCESS_MEDIA_LOCATION` e `MANAGE_EXTERNAL_STORAGE`. Restano da verificare full/partial/denied/revoked e giustificazione Play dell'accesso ricorrente. |
+| Rete, SDK e backup | `INTERNET` e Google DataTransport; provider ML Kit, Firebase Init e AndroidX Startup non esportati. Classpath QA: bundled image-labeling 17.0.9, custom 17.0.3 transitivo, DataTransport runtime 2.2.6. Il manifest non dichiara policy esplicite di backup/D2D. Non dedurre flussi dai componenti né dichiarare «nessun dato raccolto» dalla sola esecuzione locale del modello. |
+
+Il **NO-GO commerciale** resta invariato: identità/Console e policy privacy approvata, prova fisica con album sintetici e verifica del vero AAB firmato. Nessun upload Play, acquisizione credenziali, installazione o modifica app.
