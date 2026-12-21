@@ -1,7 +1,7 @@
 # Gallery Drift — Drift Core consumer 0.1
 
 Git source: https://github.com/riccardopinato/ArtDrift-Infinite-Art-Gallery
-Pinned core source commit: 564396436d7b6d185b1bcf219ff7d00735b2b91d
+Pinned core source commit: 39104da720c3a692d39d59e5be285cb3f3ac429f
 Package path: packages/drift_core
 Consumer repo: riccardopinato/GalleryDrift
 
