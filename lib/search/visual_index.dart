@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +8,26 @@ import 'package:photo_manager/photo_manager.dart';
 
 /// Explicit, foreground, cancelable on-device image labeling.
 class VisualIndex extends ChangeNotifier {
+  VisualIndex({Future<void> Function(File, File)? replaceIndexFile})
+      : _replaceIndexFile = replaceIndexFile ?? _replaceFile;
+
+  static Future<void> _replaceFile(File staging, File target) async {
+    // Android app-private storage: use replacement rename without first
+    // deleting the valid derived index. No guarantee for arbitrary providers.
+    await staging.rename(target.path);
+  }
+
+  final Future<void> Function(File, File) _replaceIndexFile;
+  Future<void> _storageTail = Future<void>.value();
+  int _storageEpoch = 0;
+  int _pendingMutations = 0;
+
+  Future<T> _withStorage<T>(Future<T> Function() action) {
+    final result = _storageTail.then((_) => action());
+    // A failed operation must not poison the subsequent queue.
+    _storageTail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
   static const modelVersion = 'mlkit-base-v1';
   final Map<String, _Record> _entries = {};
   bool _loaded = false;
@@ -38,12 +57,15 @@ class VisualIndex extends ChangeNotifier {
     return File('${root.path}/gallerydrift_visual_index_v1.json');
   }
 
-  Future<void> load() async {
+  Future<void> load() => _withStorage(() async {
     if (_loaded) return;
+    final epoch = _storageEpoch;
     final f = await _file();
+    if (epoch != _storageEpoch) return;
     if (!await f.exists()) { _loaded = true; return; }
     try {
       final json = jsonDecode(await f.readAsString());
+      if (epoch != _storageEpoch) return;
       if (json is! Map || json['model'] != modelVersion ||
           json['assets'] is! Map) {
         _loaded = true; return;
@@ -58,32 +80,49 @@ class VisualIndex extends ChangeNotifier {
       }
     } catch (_) {
       // Corrupt derived cache is ignored; users can re-index safely.
-      _entries.clear();
+      if (epoch == _storageEpoch) _entries.clear();
     }
+    if (epoch != _storageEpoch) return;
     _loaded = true;
     _emit();
-  }
+  });
 
-  Future<void> _persist() async {
+  Future<void> _persist(int epoch) => _withStorage(() async {
+    if (epoch != _storageEpoch) return;
     final file = await _file();
+    if (epoch != _storageEpoch) return;
+    // The single app-owned VisualIndex serializes all staging, replacement
+    // and deletion. The same staging pathname is never used concurrently.
     final staging = File('${file.path}.tmp');
-    await staging.writeAsString(jsonEncode({
-      'model': modelVersion,
-      'assets': {
-        for (final entry in _entries.entries)
-          entry.key: {'revision': entry.value.revision,
-            'labels': entry.value.labels},
-      },
-    }), flush:true);
-    if (await file.exists()) await file.delete();
-    await staging.rename(file.path);
-  }
+    try {
+      await staging.writeAsString(jsonEncode({
+        'model': modelVersion,
+        'assets': {
+          for (final entry in _entries.entries)
+            entry.key: {'revision': entry.value.revision,
+              'labels': entry.value.labels},
+        },
+      }), flush:true);
+      if (epoch != _storageEpoch) return;
+      await _replaceIndexFile(staging, file);
+    } finally {
+      if (await staging.exists()) await staging.delete();
+    }
+  });
 
   Future<void> index(List<AssetEntity> selectedPhotos) async {
-    if (_running || _disposed) return;
+    if (_running || _disposed || _pendingMutations != 0) return;
     final revision = _requestEpoch;
-    await load();
-    if (_running || _disposed || revision != _requestEpoch) return;
+    final epoch = _storageEpoch;
+    try {
+      await load();
+    } catch (_) {
+      errors++;
+      _emit();
+      return;
+    }
+    if (_running || _disposed || _pendingMutations != 0 ||
+        revision != _requestEpoch || epoch != _storageEpoch) return;
     _running = true; _cancel = false; errors = 0; progress = 0;
     // Only the currently selected album bootstrap is indexed. The gallery
     // viewer may page beyond 800; a full-library discovery pass is separate.
@@ -129,7 +168,7 @@ class VisualIndex extends ChangeNotifier {
           if (await tmp.exists()) await tmp.delete();
           progress++;
           if (progress % 12 == 0) {
-            await _persist();
+            await _persist(epoch);
           }
           _emit();
         }
@@ -148,7 +187,7 @@ class VisualIndex extends ChangeNotifier {
             if (await tmp.exists()) await tmp.delete();
           });
         }
-        if (labeler != null) await _finishStep(_persist);
+        if (labeler != null) await _finishStep(() => _persist(epoch));
       } finally {
         _running = false;
         _emit();
@@ -171,17 +210,46 @@ class VisualIndex extends ChangeNotifier {
 
   Future<void> clear() async {
     cancel();
-    if (_running) return;
+    _storageEpoch++;
+    _pendingMutations++;
     _entries.clear();
-    final f = await _file();
-    if (await f.exists()) await f.delete();
+    _loaded = true; // An already-started load cannot restore cleared labels.
     _emit();
+    try {
+      await _withStorage(() async {
+        final f = await _file();
+        final staging = File('${f.path}.tmp');
+        try {
+          if (await staging.exists()) await staging.delete();
+        } finally {
+          if (await f.exists()) await f.delete();
+        }
+      });
+    } catch (_) {
+      errors++;
+    } finally {
+      _pendingMutations--;
+      _emit();
+    }
   }
 
-  void forget(String id) {
-    _entries.remove(id);
-    _emit();
-    unawaited(_persist());
+  Future<void> forget(String id) async {
+    // A result from an in-progress ML pass must not reinsert a trashed photo.
+    cancel();
+    final epoch = _storageEpoch;
+    _pendingMutations++;
+    try {
+      await load();
+      if (epoch != _storageEpoch) return;
+      _entries.remove(id);
+      _emit();
+      await _persist(epoch);
+    } catch (_) {
+      errors++;
+    } finally {
+      _pendingMutations--;
+      _emit();
+    }
   }
 
   @override
