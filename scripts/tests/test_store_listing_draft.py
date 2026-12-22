@@ -18,7 +18,7 @@ class GalleryPlayListingDraftTest(unittest.TestCase):
             self.assertEqual(manifest["gates"][key]["evidence"], [])
         self.assertIsNone(manifest["links"]["privacy_policy"])
 
-    def test_two_localized_listings_meet_basic_length_and_provenance(self):
+    def test_six_localized_listings_meet_basic_length_and_provenance(self):
         text = (ROOT / "release-kit/PLAY_LISTING_DRAFT.md").read_text(encoding="utf-8")
         self.assertIn("STORE_LISTING_DRAFT_ONLY", text)
         self.assertIn("NON APPROVATA", text)
@@ -26,6 +26,10 @@ class GalleryPlayListingDraftTest(unittest.TestCase):
         for heading, title_label, short_label in (
             ("Italiano", "Titolo", "Descrizione breve"),
             ("English", "Title", "Short description"),
+            ("Français", "Titre ", "Description courte "),
+            ("Español", "Título", "Descripción breve"),
+            ("Deutsch", "Titel", "Kurzbeschreibung"),
+            ("Português", "Título", "Descrição breve"),
         ):
             block = text.split("## " + heading + "\n", 1)[1].split("\n## ", 1)[0]
             title = re.search(r"^- " + title_label + r": (.+)$", block, flags=re.MULTILINE)
@@ -35,6 +39,10 @@ class GalleryPlayListingDraftTest(unittest.TestCase):
             self.assertLessEqual(len(title.group(1)), 30)
             self.assertLessEqual(len(short.group(1)), 80)
             self.assertGreater(len(block), 300)
+            description = block.split("\n### ", 1)[1].split("\n\n", 1)[1].strip()
+            self.assertGreater(len(description), 300)
+            self.assertLessEqual(len(description), 4000)
+        self.assertRegex(text, r"riccardopinato/GalleryDrift@[0-9a-f]{40}")
 
     def test_readme_does_not_repeat_stale_no_source_claim(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
