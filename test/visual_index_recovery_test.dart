@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -16,14 +18,46 @@ void main() {
   late bool failTemp;
   late bool failClose;
   late bool failPersist;
+  Completer<void>? replaceEntered;
+  Completer<void>? replaceRelease;
+  late bool failRename;
   late int opens;
   late int closes;
+
+  VisualIndex createIndex() => VisualIndex(replaceIndexFile: (staging, target) async {
+    final entered = replaceEntered;
+    final release = replaceRelease;
+    replaceEntered = replaceRelease = null;
+    if (entered != null) {
+      entered.complete();
+      await release!.future;
+    }
+    if (failRename) throw FileSystemException('SYNTHETIC_RENAME', target.path);
+    await staging.rename(target.path);
+  });
+
+  Future<void> seedIndex() async {
+    index.dispose();
+    await cacheFile.writeAsString(jsonEncode({
+      'model': VisualIndex.modelVersion,
+      'assets': {
+        for (final id in ['a', 'b']) id: {'revision': 1, 'labels': ['fixture']},
+      },
+    }));
+    index = createIndex();
+    await index.load();
+  }
+
+  Map<String, dynamic> persistedAssets() =>
+      (jsonDecode(cacheFile.readAsStringSync())['assets'] as Map<String, dynamic>);
 
   setUp(() async {
     sandbox = await Directory.systemTemp.createTemp('gallery-visual-index-');
     cacheFile = File('${sandbox.path}/gallerydrift_visual_index_v1.json');
     failTemp = failClose = failPersist = false;
     opens = closes = 0;
+    replaceEntered = replaceRelease = null;
+    failRename = false;
     messenger.setMockMethodCallHandler(paths, (call) async {
       switch (call.method) {
         case 'getTemporaryDirectory':
@@ -42,7 +76,7 @@ void main() {
       if (failClose) throw PlatformException(code: 'SYNTHETIC_CLOSE');
       return null;
     });
-    index = VisualIndex();
+    index = createIndex();
     await index.load();
   });
 
@@ -105,5 +139,73 @@ void main() {
     expect(index.isRunning, isFalse);
     expect(index.errors, 0);
     expect(closes, 3);
+  });
+  test('clear waits out staged forget and no old labels survive', () async {
+    await seedIndex();
+    final entered = replaceEntered = Completer<void>();
+    final release = replaceRelease = Completer<void>();
+    final forgetting = index.forget('a');
+    await entered.future;
+    expect(await File('${cacheFile.path}.tmp').exists(), isTrue);
+    final clearing = index.clear();
+    release.complete();
+    await Future.wait([forgetting, clearing]);
+    expect(await cacheFile.exists(), isFalse);
+    expect(await File('${cacheFile.path}.tmp').exists(), isFalse);
+    index.dispose();
+    index = createIndex();
+    await index.load();
+    expect(await cacheFile.exists(), isFalse);
+  });
+
+  test('overlapping forget requests serialize and retain the second result', () async {
+    await seedIndex();
+    final entered = replaceEntered = Completer<void>();
+    final release = replaceRelease = Completer<void>();
+    final first = index.forget('a');
+    await entered.future;
+    final second = index.forget('b');
+    release.complete();
+    await Future.wait([first, second]);
+    expect(persistedAssets(), isEmpty);
+    expect(await File('${cacheFile.path}.tmp').exists(), isFalse);
+    expect(index.errors, 0);
+  });
+
+  test('replacement failure preserves prior cache and permits retry', () async {
+    await seedIndex();
+    final original = await cacheFile.readAsString();
+    failRename = true;
+    await index.forget('a'); // reports the failure instead of an unhandled Future
+    expect(index.errors, 1);
+    expect(await cacheFile.readAsString(), original);
+    expect(await File('${cacheFile.path}.tmp').exists(), isFalse);
+    failRename = false;
+    await index.forget('a');
+    expect(persistedAssets().keys, ['b']);
+  });
+
+  test('forget storage I/O failure is reported and queue remains usable', () async {
+    await seedIndex();
+    failPersist = true;
+    await index.forget('a');
+    expect(index.errors, 1);
+    expect(persistedAssets().keys, ['a', 'b']);
+    failPersist = false;
+    await index.forget('b');
+    expect(persistedAssets(), isEmpty);
+  });
+  test('clear cancels a running pass with a pending final replacement', () async {
+    final entered = replaceEntered = Completer<void>();
+    final release = replaceRelease = Completer<void>();
+    final indexing = index.index(const []);
+    await entered.future;
+    expect(index.isRunning, isTrue);
+    final clearing = index.clear();
+    release.complete();
+    await Future.wait([indexing, clearing]);
+    expect(index.isRunning, isFalse);
+    expect(await cacheFile.exists(), isFalse);
+    expect(await File('${cacheFile.path}.tmp').exists(), isFalse);
   });
 }
