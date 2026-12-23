@@ -17,7 +17,7 @@ class GalleryThumbnailCache {
   static const thumbnailSize = ThumbnailSize(420, 420);
 
   final _loaded = LinkedHashMap<String, Uint8List>();
-  final _inFlight = <String, Future<Uint8List?>>{};
+  final _inFlight = <String, _ThumbnailTask>{};
   final _waiting = Queue<_ThumbnailTask>();
   int _sizeBytes = 0;
   int _active = 0;
@@ -39,13 +39,13 @@ class GalleryThumbnailCache {
     final hit = _hit(asset.id);
     if (hit != null) return Future.value(hit);
     final pending = _inFlight[asset.id];
-    if (pending != null) return pending;
+    if (pending != null) return pending.completer.future;
     if (prefetch && _waiting.length >= maxQueuedPrefetches) {
       return Future.value(null);
     }
 
     final task = _ThumbnailTask(asset, _generation);
-    _inFlight[asset.id] = task.completer.future;
+    _inFlight[asset.id] = task;
     if (prefetch) {
       _waiting.addLast(task);
     } else {
@@ -88,11 +88,16 @@ class GalleryThumbnailCache {
     } catch (_) {
       bytes = null;
     }
-    if (request.generation == _generation) {
-      if (bytes != null) _remember(request.asset.id, bytes);
-      _inFlight.remove(request.asset.id);
+    final id = request.asset.id;
+    final current = request.generation == _generation &&
+        identical(_inFlight[id], request);
+    if (current) {
+      if (bytes != null) _remember(id, bytes);
+      _inFlight.remove(id);
     }
-    if (!request.completer.isCompleted) request.completer.complete(request.generation == _generation ? bytes : null);
+    if (!request.completer.isCompleted) {
+      request.completer.complete(current ? bytes : null);
+    }
     _active--;
     _pump();
   }
@@ -100,6 +105,13 @@ class GalleryThumbnailCache {
   void evict(String id) {
     final old = _loaded.remove(id);
     if (old != null) _sizeBytes -= old.lengthInBytes;
+    // Ignore any queued or active decode for this asset. In particular a
+    // late result must not resurrect a trashed photo or remove its retry.
+    final request = _inFlight.remove(id);
+    if (request != null) {
+      _waiting.remove(request);
+      if (!request.completer.isCompleted) request.completer.complete(null);
+    }
   }
 
   /// Discard private images when album permissions/selection changes.
@@ -107,12 +119,12 @@ class GalleryThumbnailCache {
     _generation++;
     _loaded.clear();
     _sizeBytes = 0;
-    _inFlight.clear();
-    for (final request in _waiting) {
+    for (final request in _inFlight.values) {
       if (!request.completer.isCompleted) {
         request.completer.complete(null);
       }
     }
+    _inFlight.clear();
     _waiting.clear();
   }
 }
