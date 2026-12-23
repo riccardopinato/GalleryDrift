@@ -44,7 +44,8 @@ void main() {
       final pager = tester.widget<PageView>(find.byKey(const Key('gallerydrift-album-pageview')));
       pager.controller!.jumpToPage(1);
       await tester.pumpAndSettle();
-      final favorite = find.byTooltip(GalleryLocale.t('favorites'));
+      final favorite = find.byWidgetPredicate((widget) =>
+          widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
       expect(tester.widget<IconButton>(favorite).onPressed, isNull);
       final retry = find.text(GalleryLocale.t('retry'));
       expect(retry, findsOneWidget);
