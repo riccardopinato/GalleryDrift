@@ -1,7 +1,56 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gallerydrift/services/album_pager.dart';
 
 void main() {
+  test('short page does not permanently cache a missing position', () async {
+    var calls = 0;
+    final pager = AlbumPager<int>(pageSize: 4, readRange: (start, end) async {
+      calls++;
+      return calls == 1 ? <int>[0] : <int>[0,1,2,3];
+    });
+    expect(await pager.at(2), isNull);
+    expect(await pager.at(2), 2);
+    expect(calls, 2);
+  });
+  test('late failure cannot evict replacement after clear', () async {
+    final old = Completer<List<int>>();
+    final fresh = Completer<List<int>>();
+    var calls = 0;
+    final pager = AlbumPager<int>(pageSize: 4, readRange: (_, __) {
+      calls++;
+      return calls == 1 ? old.future : fresh.future;
+    });
+    final stale = expectLater(pager.at(0), throwsStateError);
+    pager.clear();
+    final replacement = pager.at(0);
+    old.completeError(StateError('stale failure'));
+    await stale;
+    final reused = pager.at(1);
+    fresh.complete([0,1,2,3]);
+    expect(await replacement, 0);
+    expect(await reused, 1);
+    expect(calls, 2);
+  });
+  test('late warmup failure cannot evict newer foreground page', () async {
+    final old = Completer<List<int>>();
+    final fresh = Completer<List<int>>();
+    var calls = 0;
+    final pager = AlbumPager<int>(pageSize: 4, readRange: (_, __) {
+      calls++;
+      return calls == 1 ? old.future : fresh.future;
+    });
+    final stale = expectLater(pager.prefetchNext(3, totalCount: 12), throwsStateError);
+    pager.clear();
+    final replacement = pager.at(4);
+    old.completeError(StateError('stale warmup'));
+    await stale;
+    final reused = pager.at(5);
+    fresh.complete([4,5,6,7]);
+    expect(await replacement, 4);
+    expect(await reused, 5);
+    expect(calls, 2);
+  });
 
   test('partial final album page is bounded to totalCount and reused', () async {
     final ranges = <String>[];

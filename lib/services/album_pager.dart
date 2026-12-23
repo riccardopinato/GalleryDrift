@@ -20,14 +20,17 @@ class AlbumPager<T> {
     if (index < 0) return null;
     if (_seed.containsKey(index)) return _seed[index];
     final page = index ~/ pageSize;
+    final request = _pages.putIfAbsent(page, () =>
+        readRange(page * pageSize, (page + 1) * pageSize));
     try {
-      final items = await _pages.putIfAbsent(page, () =>
-          readRange(page * pageSize, (page + 1) * pageSize));
+      final items = await request;
       final offset = index % pageSize;
-      return offset < items.length ? items[offset] : null;
+      if (offset < items.length) return items[offset];
+      if (identical(_pages[page], request)) _pages.remove(page);
+      return null;
     } catch (_) {
-      // Retry transient MediaStore failures on the next request.
-      _pages.remove(page);
+      // A stale request must not evict a newer Future for this page.
+      if (identical(_pages[page], request)) _pages.remove(page);
       rethrow;
     }
   }
@@ -48,10 +51,12 @@ class AlbumPager<T> {
     final boundedEnd = nextStart + pageSize < totalCount
         ? nextStart + pageSize : totalCount;
     final page = nextStart ~/ pageSize;
+    final request =
+        _pages.putIfAbsent(page, () => readRange(nextStart, boundedEnd));
     try {
-      await _pages.putIfAbsent(page, () => readRange(nextStart, boundedEnd));
+      await request;
     } catch (_) {
-      _pages.remove(page);
+      if (identical(_pages[page], request)) _pages.remove(page);
       rethrow;
     }
   }
