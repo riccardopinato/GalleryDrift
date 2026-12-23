@@ -40,6 +40,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
   AssetEntity? _current;
   bool _busy = false;
   bool _countError = false;
+  int _activationRevision = 0;
   final Map<int, Future<AssetEntity?>> _requests = {};
 
   @override
@@ -74,9 +75,11 @@ class _PhotoDetailState extends State<PhotoDetail> {
     () => _pager?.at(index) ?? Future<AssetEntity?>.value(widget.asset),
   );
 
-  Future<void> _activate(int index) async {
-    if (index == _index) return;
+  Future<void> _activate(int index, {bool retry = false}) async {
+    if (index == _index && !retry) return;
+    final revision = ++_activationRevision;
     setState(() {
+      if (retry) _requests.remove(index);
       _index = index;
       _current = null;
     });
@@ -91,13 +94,21 @@ class _PhotoDetailState extends State<PhotoDetail> {
     _requests.removeWhere((key, _) => (key - index).abs() > 3);
     try {
       final asset = await _assetAt(index);
-      if (!mounted || index != _index) return;
+      if (!mounted || revision != _activationRevision) return;
       setState(() => _current = asset);
     } catch (_) {
-      if (mounted && index == _index) {
+      if (mounted && revision == _activationRevision) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(GalleryLocale.t('error'))));
       }
+    }
+  }
+
+  void _retry(int index) {
+    if (index == _index) {
+      unawaited(_activate(index, retry: true));
+    } else {
+      setState(() => _requests.remove(index));
     }
   }
 
@@ -202,14 +213,14 @@ class _PhotoDetailState extends State<PhotoDetail> {
           itemBuilder: (context, index) => FutureBuilder<AssetEntity?>(
             future: _assetAt(index),
             builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return Center(child: TextButton(
-                  onPressed: () => setState(() => _requests.remove(index)),
-                  child: Text(GalleryLocale.t('retry'))));
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
               }
               final photo = snapshot.data;
-              if (photo == null) {
-                return const Center(child: CircularProgressIndicator());
+              if (snapshot.hasError || photo == null) {
+                return Center(child: TextButton(
+                  onPressed: () => _retry(index),
+                  child: Text(GalleryLocale.t('retry'))));
               }
               return Center(child: LocalPhoto(
                 key: ValueKey(photo.id), asset: photo, contain: true));
