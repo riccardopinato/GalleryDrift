@@ -17,10 +17,11 @@ class _Album extends AssetPathEntity {
   _Album(this.empty, this.photos) : super(id: 'fixture', name: 'Fixture');
   final bool empty;
   final List<AssetEntity> photos;
-  int calls = 0;
+  final _calls = <int>[];
+  int get calls => _calls.length;
   @override Future<int> get assetCountAsync async => photos.length;
   @override Future<List<AssetEntity>> getAssetListRange({required int start, required int end, RequestType? type}) async {
-    calls++;
+    _calls.add(start);
     if (calls == 1) {
       if (empty) return [];
       throw StateError('temporary MediaStore failure');
