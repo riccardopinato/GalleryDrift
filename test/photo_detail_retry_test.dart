@@ -77,7 +77,11 @@ void main() {
       },
     )));
     await tester.pumpAndSettle();
-    final trash = find.byTooltip(GalleryLocale.t('trash'));
+    final trash = find.byWidgetPredicate(
+      (widget) => widget is IconButton &&
+          widget.tooltip == GalleryLocale.t('trash'),
+    );
+    expect(trash, findsOneWidget);
     final stale = tester.widget<IconButton>(trash).onPressed!;
     stale();
     stale();
