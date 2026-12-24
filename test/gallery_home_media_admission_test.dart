@@ -14,7 +14,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _Photo extends AssetEntity {
   _Photo(String id) : super(id: id, title: id, width: 10, height: 10, typeInt: 1);
-  int loads = 0;
+  final _reads = <int>[];
+  int get loads => _reads.length;
 
   @override
   Future<Uint8List?> thumbnailDataWithSize(
@@ -25,7 +26,7 @@ class _Photo extends AssetEntity {
     PMCancelToken? cancelToken,
     int frame = 0,
   }) async {
-    loads++;
+    _reads.add(1);
     return null;
   }
 }
