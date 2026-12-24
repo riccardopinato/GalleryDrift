@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,4 +60,83 @@ void main() {
       expect(album.calls, 2);
     });
   }
+
+  testWidgets('stale trash callbacks make one request and reconcile after viewer disposal',
+      (tester) async {
+    final photo = _Photo('confirmed');
+    final response = Completer<List<String>>();
+    final requests = <List<String>>[];
+    final reconciled = <String>[];
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photo, isFavorite: (_) => false,
+      onFavorite: (_) async {},
+      onTrashed: (asset) async { reconciled.add(asset.id); },
+      moveToTrashForTest: (assets) {
+        requests.add(assets.map((asset) => asset.id).toList());
+        return response.future;
+      },
+    )));
+    await tester.pumpAndSettle();
+    final trash = find.byWidgetPredicate(
+      (widget) => widget is IconButton &&
+          widget.tooltip == GalleryLocale.t('trash'),
+    );
+    expect(trash, findsOneWidget);
+    final stale = tester.widget<IconButton>(trash).onPressed!;
+    stale();
+    stale();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog, skipOffstage: false), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, GalleryLocale.t('trash')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog, skipOffstage: false), findsNothing);
+    expect(requests, [[photo.id]]);
+    expect(reconciled, isEmpty);
+
+    // Permission change or leaving the route can dispose the viewer before
+    // Android delivers the result. It must not lose a confirmed operation.
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(find.byType(PhotoDetail), findsNothing);
+    response.complete([photo.id]);
+    await tester.pumpAndSettle();
+    expect(reconciled, [photo.id]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('cancel and unconfirmed native result never reconcile a trash',
+      (tester) async {
+    final photo = _Photo('not-confirmed');
+    final response = Completer<List<String>>();
+    final requests = <List<String>>[];
+    final reconciled = <String>[];
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photo, isFavorite: (_) => false,
+      onFavorite: (_) async {},
+      onTrashed: (asset) async { reconciled.add(asset.id); },
+      moveToTrashForTest: (assets) {
+        requests.add(assets.map((asset) => asset.id).toList());
+        return response.future;
+      },
+    )));
+    await tester.pumpAndSettle();
+    final trash = find.byTooltip(GalleryLocale.t('trash'));
+    await tester.tap(trash);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, GalleryLocale.t('cancel')));
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    expect(reconciled, isEmpty);
+
+    await tester.tap(trash);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, GalleryLocale.t('trash')));
+    await tester.pumpAndSettle();
+    expect(requests, [[photo.id]]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(find.byType(PhotoDetail), findsNothing);
+    response.complete(['unrelated-id']);
+    await tester.pumpAndSettle();
+    expect(reconciled, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 }

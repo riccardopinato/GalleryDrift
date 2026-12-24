@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../localization.dart';
@@ -19,6 +20,7 @@ class PhotoDetail extends StatefulWidget {
     required this.onTrashed,
     this.album,
     this.initialIndex = 0,
+    this.moveToTrashForTest,
   });
 
   final AssetEntity asset;
@@ -27,6 +29,8 @@ class PhotoDetail extends StatefulWidget {
   final bool Function(AssetEntity) isFavorite;
   final Future<void> Function(AssetEntity) onFavorite;
   final Future<void> Function(AssetEntity) onTrashed;
+  // Synthetic OS-result seam for lifecycle regression tests; never set by the app.
+  final Future<List<String>> Function(List<AssetEntity>)? moveToTrashForTest;
 
   @override
   State<PhotoDetail> createState() => _PhotoDetailState();
@@ -127,29 +131,40 @@ class _PhotoDetailState extends State<PhotoDetail> {
     }
   }
 
+  bool get _trashAvailable => Platform.isAndroid ||
+      (kDebugMode && widget.moveToTrashForTest != null);
+
   Future<void> _trash() async {
-    if (!Platform.isAndroid || _busy || _current == null) return;
+    if (!mounted || !_trashAvailable || _busy || _current == null) return;
     final target = _current!;
-    final yes = await showDialog<bool>(context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(GalleryLocale.t('trash')),
-        content: Text(GalleryLocale.t('confirmTrash')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false),
-            child: Text(GalleryLocale.t('cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true),
-            child: Text(GalleryLocale.t('trash'))),
-        ],
-      ));
-    if (yes != true || !mounted) return;
+    // Reserve the action before showing the dialog. A stale button callback
+    // must not open another dialog or start a second native request.
     setState(() => _busy = true);
     try {
-      final moved = await PhotoManager.editor.android.moveToTrash([target]);
-      if (!mounted) return;
+      final yes = await showDialog<bool>(context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(GalleryLocale.t('trash')),
+          content: Text(GalleryLocale.t('confirmTrash')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: Text(GalleryLocale.t('cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true),
+              child: Text(GalleryLocale.t('trash'))),
+          ],
+        ));
+      if (yes != true || !mounted) return;
+      final moveToTrash = kDebugMode ? widget.moveToTrashForTest : null;
+      final onTrashed = widget.onTrashed;
+      final moved = await (moveToTrash != null
+          ? moveToTrash([target])
+          : PhotoManager.editor.android.moveToTrash([target]));
       if (moved.contains(target.id)) {
-        await widget.onTrashed(target);
+        // Permission revalidation may dispose this page while Android is
+        // awaiting consent. Reconcile only the explicitly confirmed ID even
+        // after disposal; the parent owns cache/favorite/index invalidation.
+        await onTrashed(target);
         if (mounted) Navigator.pop(context);
-      } else {
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(GalleryLocale.t('error'))));
       }
@@ -193,7 +208,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
             onPressed: _busy || active == null ? null : _favorite,
             icon: Icon(active != null && widget.isFavorite(active)
               ? Icons.favorite : Icons.favorite_border)),
-          if (Platform.isAndroid) IconButton(
+          if (_trashAvailable) IconButton(
             tooltip: GalleryLocale.t('trash'),
             onPressed: _busy || active == null ? null : _trash,
             icon: const Icon(Icons.delete_outline)),
