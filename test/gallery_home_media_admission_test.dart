@@ -1,0 +1,259 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:drift_core/drift_core.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gallerydrift/main.dart';
+import 'package:gallerydrift/screens/photo_detail.dart';
+import 'package:gallerydrift/search/visual_index.dart';
+import 'package:gallerydrift/services/gallery_thumbnail_cache.dart';
+import 'package:gallerydrift/services/local_gallery.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Photo extends AssetEntity {
+  _Photo(String id) : super(id: id, title: id, width: 10, height: 10, typeInt: 1);
+  final _reads = <int>[];
+  int get loads => _reads.length;
+
+  @override
+  Future<Uint8List?> thumbnailDataWithSize(
+    ThumbnailSize size, {
+    ThumbnailFormat format = ThumbnailFormat.jpeg,
+    int quality = 100,
+    PMProgressHandler? progressHandler,
+    PMCancelToken? cancelToken,
+    int frame = 0,
+  }) async {
+    _reads.add(1);
+    return null;
+  }
+}
+
+class _Gallery extends LocalGallery {
+  _Gallery(this.photos) : stored = photos.map((photo) => photo.id).toSet();
+  final List<AssetEntity> photos;
+  Set<String> stored;
+  PermissionState access = PermissionState.authorized;
+  Completer<List<AssetEntity>>? pendingPhotos;
+  bool pendingStarted = false;
+  Completer<void>? nextSave;
+  bool saveBlocked = false;
+
+  @override
+  Future<Set<String>> selected() async => {'synthetic-album'};
+  @override
+  Future<Set<String>> favorites() async => {...stored};
+  @override
+  Future<PermissionState> permission() async => access;
+  @override
+  Future<List<AssetEntity>> selectedPhotos(Set<String> selectedIds) async {
+    final pending = pendingPhotos;
+    if (pending != null) {
+      pendingStarted = true;
+      return pending.future;
+    }
+    return [...photos];
+  }
+  @override
+  Future<void> saveFavorites(Set<String> ids) async {
+    final pending = nextSave;
+    nextSave = null;
+    if (pending != null) {
+      saveBlocked = true;
+      await pending.future;
+    }
+    stored = {...ids};
+  }
+}
+
+class _BlockedIndex extends VisualIndex {
+  final requests = <String, Completer<void>>{};
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> forget(String id) {
+    final pending = Completer<void>();
+    requests[id] = pending;
+    return pending.future;
+  }
+
+  void finish(String id) => requests[id]!.complete();
+}
+
+Finder get _canvas => find.byType(DriftCanvas<AssetEntity>);
+
+Future<void> _openHome(WidgetTester tester, _Gallery source, _BlockedIndex index) async {
+  await tester.pumpWidget(MaterialApp(
+    home: GalleryHome(source: source, visualIndex: index),
+  ));
+  await tester.pumpAndSettle();
+  expect(_canvas, findsOneWidget);
+}
+
+Future<PhotoDetail> _openDetail(WidgetTester tester, DriftCanvas<AssetEntity> canvas, AssetEntity photo) async {
+  canvas.onOpen(photo);
+  await tester.pumpAndSettle();
+  return tester.widget<PhotoDetail>(find.byType(PhotoDetail));
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    GalleryThumbnailCache.instance.clear();
+  });
+  tearDown(GalleryThumbnailCache.instance.clear);
+
+  testWidgets('a stale canvas callback cannot read a photo after confirmed trash',
+      (tester) async {
+    final a = _Photo('a');
+    final b = _Photo('b');
+    final c = _Photo('c');
+    final source = _Gallery([a, b, c]);
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    final context = tester.element(_canvas);
+    final detail = await _openDetail(tester, canvas, a);
+
+    // Drive the real callback receiving a successful OS trash result, with
+    // derived-index writes blocked. No platform permission or data is touched.
+    final first = detail.onTrashed(a);
+    final second = detail.onTrashed(b);
+    try {
+      final readsA = a.loads;
+      final readsB = b.loads;
+      await canvas.prefetchItem!(context, a, 1.0);
+      await canvas.prefetchItem!(context, b, 1.0);
+      expect(a.loads, readsA, reason: 'late warmup after trash');
+      expect(b.loads, readsB, reason: 'second late warmup after trash');
+    } finally {
+      // Out-of-order completion cannot resurrect a removed favorite.
+      index.finish('b');
+      await second;
+      index.finish('a');
+      await first;
+    }
+    expect(source.stored, {'c'});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('paused and revoked scope rejects pending canvas warmup',
+      (tester) async {
+    final photo = _Photo('previously-authorized');
+    final source = _Gallery([photo]);
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    final context = tester.element(_canvas);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    try {
+      final reads = photo.loads;
+      await canvas.prefetchItem!(context, photo, 1.0);
+      expect(photo.loads, reads, reason: 'no warmup before permission recheck');
+    } finally {
+      source.access = PermissionState.denied;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+    }
+    expect(_canvas, findsNothing);
+    final reads = photo.loads;
+    await canvas.prefetchItem!(context, photo, 1.0);
+    expect(photo.loads, reads, reason: 'no warmup from revoked old list');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('in-flight refresh cannot revive a just-trashed asset',
+      (tester) async {
+    final a = _Photo('trash');
+    final b = _Photo('keep');
+    final source = _Gallery([a, b]);
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    final detail = await _openDetail(tester, canvas, a);
+    source.pendingPhotos = Completer<List<AssetEntity>>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(source.pendingStarted, isTrue);
+
+    // Old refresh snapshot predates the confirmed trash. The callback may
+    // arrive while the media route is temporarily offstage.
+    final removal = detail.onTrashed(a);
+    index.finish(a.id);
+    await removal;
+    source.pendingPhotos!.complete([a, b]);
+    await tester.pumpAndSettle();
+    // Back from the retained full-access viewer.
+    final route = tester.element(find.byType(PhotoDetail));
+    Navigator.of(route).pop();
+    await tester.pumpAndSettle();
+    final updated = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    expect(updated.items.map((photo) => photo.id), [b.id]);
+    expect(source.stored, {b.id});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a late favorite save cannot revive trash across a new refresh',
+      (tester) async {
+    final a = _Photo('late-favorite');
+    final b = _Photo('keep');
+    final source = _Gallery([a, b])..stored = {b.id};
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    final detail = await _openDetail(tester, canvas, a);
+    final holdSave = Completer<void>();
+    source.nextSave = holdSave;
+    final toggle = detail.onFavorite(a);
+    await tester.pump();
+    expect(source.saveBlocked, isTrue);
+
+    final removal = detail.onTrashed(a);
+    source.pendingPhotos = Completer<List<AssetEntity>>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    holdSave.complete();
+    await toggle;
+    index.finish(a.id);
+    await removal;
+    await tester.pump();
+    expect(source.pendingStarted, isTrue);
+    source.pendingPhotos!.complete([a, b]);
+    await tester.pumpAndSettle();
+    final route = tester.element(find.byType(PhotoDetail));
+    Navigator.of(route).pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [b.id]);
+    expect(source.stored, {b.id});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('failed favorite write does not poison subsequent mutation',
+      (tester) async {
+    final a = _Photo('retry-favorite');
+    final b = _Photo('keep');
+    final source = _Gallery([a, b])..stored = {b.id};
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    final detail = await _openDetail(tester, canvas, a);
+    final holdSave = Completer<void>();
+    source.nextSave = holdSave;
+    final failed = expectLater(detail.onFavorite(a), throwsStateError);
+    await tester.pump();
+    expect(source.saveBlocked, isTrue);
+    holdSave.completeError(StateError('synthetic write failure'));
+    await failed;
+    expect(source.stored, {b.id});
+    await detail.onFavorite(a);
+    expect(source.stored, {a.id, b.id});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

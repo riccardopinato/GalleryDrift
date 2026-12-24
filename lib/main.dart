@@ -36,14 +36,16 @@ class GalleryDriftApp extends StatelessWidget {
 }
 
 class GalleryHome extends StatefulWidget {
-  const GalleryHome({super.key});
+  const GalleryHome({super.key, this.source, this.visualIndex});
+  final LocalGallery? source;
+  final VisualIndex? visualIndex;
   @override State<GalleryHome> createState()=>_GalleryHomeState();
 }
 
 class _GalleryHomeState extends State<GalleryHome>
     with WidgetsBindingObserver {
-  final _source=LocalGallery();
-  final _visual=VisualIndex();
+  late final LocalGallery _source;
+  late final VisualIndex _visual;
   final _accessEpoch = MediaAccessEpoch();
   final _openViewEpoch = ValueNotifier<int>(0);
   final _checkingAccess = ValueNotifier<bool>(true);
@@ -51,11 +53,19 @@ class _GalleryHomeState extends State<GalleryHome>
   Set<String> _selected = {};
   Set<String> _favorites = {};
   List<AssetEntity> _assets=[];
+  // Confirmed trash operations exclude IDs from a refresh already in flight.
+  // A subsequent, fresh MediaStore query may see an externally restored item.
+  final _trashedSinceRefresh = <String>{};
+  final _trashPersistencePending = <String>{};
+  Future<void> _favoritesTail = Future<void>.value();
+  int _favoritesRevision = 0;
   bool _busy=true, _favoritesOnly=false;
   String? _error;
 
   @override void initState() {
     super.initState();
+    _source = widget.source ?? LocalGallery();
+    _visual = widget.visualIndex ?? VisualIndex();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_visual.load());
     unawaited(_refresh());
@@ -84,7 +94,11 @@ class _GalleryHomeState extends State<GalleryHome>
   }
 
   Future<void> _refresh({bool selectionChanged = false}) async {
+    if (_paused) return;
     final revision = _accessEpoch.begin();
+    _trashedSinceRefresh
+      ..clear()
+      ..addAll(_trashPersistencePending);
     _checkingAccess.value = true;
     setState(() {_busy=true;_error=null;_assets=[];});
     GalleryThumbnailCache.instance.clear();
@@ -95,6 +109,8 @@ class _GalleryHomeState extends State<GalleryHome>
     }
     try {
       final selected=await _source.selected();
+      await _favoritesTail;
+      final favoritesRevision = _favoritesRevision;
       final favorites=await _source.favorites();
       final access = selected.isNotEmpty ? await _source.permission() : null;
       if (!mounted || !_accessEpoch.isCurrent(revision)) return;
@@ -105,7 +121,14 @@ class _GalleryHomeState extends State<GalleryHome>
       final photos=selected.isNotEmpty && (access?.hasAccess ?? false)
           ? await _source.selectedPhotos(selected) : <AssetEntity>[];
       if (!mounted || !_accessEpoch.isCurrent(revision)) return;
-      setState((){_selected=selected;_favorites=favorites;_assets=photos;
+      // A slow store query may have rebuilt positions from its old snapshot.
+      for (final id in _trashedSinceRefresh) {
+        _source.applyTrashed(id);
+      }
+      setState((){_selected=selected;
+        _favorites=(favoritesRevision == _favoritesRevision ? favorites : _favorites)
+            .difference(_trashedSinceRefresh);
+        _assets=photos.where((photo) => !_trashedSinceRefresh.contains(photo.id)).toList();
         _busy=false;_error=selected.isNotEmpty &&
           !(access?.hasAccess ?? false) ? GalleryLocale.t('denied') : null;});
     } catch (e) {
@@ -153,28 +176,56 @@ class _GalleryHomeState extends State<GalleryHome>
     if (mounted) await _refresh(selectionChanged: changed == true);
   }
 
-  Future<void> _toggleFavorite(AssetEntity photo) async {
-    final next={..._favorites};
-    if (!next.add(photo.id)) next.remove(photo.id);
-    await _source.saveFavorites(next);
-    if(mounted)setState(()=>_favorites=next);
+  Future<void> _queueFavoriteMutation(Future<void> Function() mutation) {
+    final write = _favoritesTail.then((_) => mutation());
+    // Failed writes are reported to their caller without poisoning the queue.
+    _favoritesTail = write.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return write;
   }
 
+  Future<void> _toggleFavorite(AssetEntity photo, int viewEpoch) =>
+      _queueFavoriteMutation(() async {
+        if (!mounted || _paused || _checkingAccess.value ||
+            viewEpoch != _openViewEpoch.value ||
+            _trashedSinceRefresh.contains(photo.id)) return;
+        final next={..._favorites};
+        if (!next.add(photo.id)) next.remove(photo.id);
+        await _source.saveFavorites(next);
+        if (mounted) setState(() {
+          _favoritesRevision++;
+          _favorites = next.difference(_trashedSinceRefresh);
+        });
+      });
+
   Future<void> _onTrashed(AssetEntity photo) async {
+    if (!_trashPersistencePending.add(photo.id)) return;
+    _trashedSinceRefresh.add(photo.id);
     _source.applyTrashed(photo.id);
-    GalleryThumbnailCache.instance.evict(photo.id);
-    await _visual.forget(photo.id);
-    // An asset removed in the viewer is also removed from the canvas,
-    // search results, and the app-local favorites.
-    final next = {..._favorites}..remove(photo.id);
-    if (next.length != _favorites.length) {
-      await _source.saveFavorites(next);
-    }
-    if (!mounted) return;
-    setState(() {
-      _favorites = next;
+    // Remove the asset synchronously before evicting and awaiting storage.
+    // The canvas can still have a scheduled warmup from its old item list.
+    void removeLocal() {
+      _favoritesRevision++;
+      _favorites = _favorites.difference(_trashedSinceRefresh);
       _assets = _assets.where((a) => a.id != photo.id).toList();
-    });
+    }
+    if (mounted) {
+      setState(removeLocal);
+    } else {
+      removeLocal();
+    }
+    GalleryThumbnailCache.instance.evict(photo.id);
+    try {
+      await Future.wait<void>([
+        // Serialize with an already-started favorite toggle, and compute the
+        // latest set at execution time. Even a formerly non-favorite ID may
+        // have a pending toggle which needs to be removed from preferences.
+        _queueFavoriteMutation(() => _source.saveFavorites(
+            _favorites.difference(_trashedSinceRefresh))),
+        _visual.forget(photo.id),
+      ]);
+    } finally {
+      _trashPersistencePending.remove(photo.id);
+    }
   }
 
   Future<void> _openPhoto(AssetEntity photo) async {
@@ -189,7 +240,7 @@ class _GalleryHomeState extends State<GalleryHome>
           album: origin?.album,
           initialIndex: origin?.index ?? 0,
           isFavorite: (asset) => _favorites.contains(asset.id),
-          onFavorite: _toggleFavorite,
+          onFavorite: (asset) => _toggleFavorite(asset, epoch),
           onTrashed: _onTrashed,
         ),
         detail: true,
@@ -242,8 +293,13 @@ class _GalleryHomeState extends State<GalleryHome>
         hintText:'Gallery Drift  ·  ∞',
         recenterTooltip:'Center',
         onOpen:_openPhoto,
-        prefetchItem:(context,asset,zoom)=>
-          GalleryThumbnailCache.instance.prefetch(asset),
+        prefetchItem:(context,asset,zoom) async {
+          // A timer scheduled by the canvas can outlive its prior list.
+          // Block new requests immediately on pause/revalidation or removal.
+          if (!mounted || _paused || _checkingAccess.value ||
+              !_assets.any((current) => current.id == asset.id)) return;
+          await GalleryThumbnailCache.instance.prefetch(asset);
+        },
         tileBuilder:(context,asset,zoom)=>LocalPhoto(
           key:ValueKey(asset.id),asset:asset)),
       Positioned(top:0,left:0,right:0,child:SafeArea(bottom:false,
