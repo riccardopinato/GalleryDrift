@@ -136,17 +136,22 @@ class _GalleryHomeState extends State<GalleryHome>
             .difference(_trashedSinceRefresh);
         _assets=photos.where((photo) => !_trashedSinceRefresh.contains(photo.id)).toList();
         _busy=false;_error=selected.isNotEmpty &&
-          !(access?.hasAccess ?? false) ? GalleryLocale.t('denied') : null;});
-    } catch (e) {
+          !(access?.hasAccess ?? false) ? 'denied' : null;});
+    } catch (_) {
       if (!mounted || !_accessEpoch.isCurrent(revision)) return;
       _accessEpoch.canKeepOpenViews(fullAccess: false);
       _openViewEpoch.value++;
-      setState((){_busy=false;_assets=[];_error='$e';});
+      setState((){_busy=false;_assets=[];_error='galleryLoadError';});
     } finally {
       if (mounted && _accessEpoch.isCurrent(revision)) {
         _checkingAccess.value = false;
       }
     }
+  }
+
+  void _retryRefresh() {
+    if (!mounted || _paused || _busy || _error != 'galleryLoadError') return;
+    unawaited(_refresh());
   }
 
   Widget _guardMediaView(int epoch, Widget child, {bool detail = false}) =>
@@ -269,26 +274,28 @@ class _GalleryHomeState extends State<GalleryHome>
   @override Widget build(BuildContext context) {
     final displayed=_favoritesOnly ?
       _assets.where((x)=>_favorites.contains(x.id)).toList() : _assets;
+    final emptyFavorites = _favoritesOnly && _assets.isNotEmpty;
     return Scaffold(body:Stack(fit:StackFit.expand,children:[
       if(_busy)const Center(child:CircularProgressIndicator())
       else if(_error!=null) Center(child:Padding(
         padding:const EdgeInsets.all(30),child:Column(
           mainAxisSize:MainAxisSize.min,children:[
-            Text(_error!,textAlign:TextAlign.center),
+            Text(GalleryLocale.t(_error!),textAlign:TextAlign.center),
             const SizedBox(height:14),
-            FilledButton(onPressed:_openSettings,
-              child:Text(GalleryLocale.t('settings'))),
+            FilledButton(onPressed:_error == 'denied' ? _openSettings : _retryRefresh,
+              child:Text(GalleryLocale.t(_error == 'denied' ? 'settings' : 'retry'))),
           ])))
       else if(displayed.isEmpty) Center(child:Padding(
         padding:const EdgeInsets.all(36),child:Column(
           mainAxisSize:MainAxisSize.min,children:[
             const Icon(Icons.photo_library_outlined,size:52,color:Colors.white38),
             const SizedBox(height:18),
-            Text(_selected.isEmpty ? GalleryLocale.t('empty') :
-              GalleryLocale.t('noPhotos'),textAlign:TextAlign.center),
+            Text(emptyFavorites ? GalleryLocale.t('noFavorites') :
+              _selected.isEmpty ? GalleryLocale.t('empty') : GalleryLocale.t('noPhotos'),
+              textAlign:TextAlign.center),
             const SizedBox(height:22),
-            FilledButton(onPressed:_openSettings,
-              child:Text(GalleryLocale.t('choose'))),
+            FilledButton(onPressed:emptyFavorites ? () => setState(() => _favoritesOnly=false) : _openSettings,
+              child:Text(GalleryLocale.t(emptyFavorites ? 'showAllPhotos' : 'choose'))),
           ])))
       else DriftCanvas<AssetEntity>(
         key:ValueKey(_favoritesOnly),
