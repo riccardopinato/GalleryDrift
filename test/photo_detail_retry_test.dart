@@ -34,10 +34,11 @@ class _CountRetryAlbum extends AssetPathEntity {
   _CountRetryAlbum(this.photos) : super(id: 'count-fixture', name: 'Count fixture');
   final List<AssetEntity> photos;
   final retryCount = Completer<int>();
-  int countCalls = 0;
+  final _countCalls = <int>[];
+  int get countCalls => _countCalls.length;
   @override
   Future<int> get assetCountAsync {
-    countCalls++;
+    _countCalls.add(countCalls + 1);
     if (countCalls == 1) {
       return Future<int>.error(StateError('temporary album count failure'));
     }
