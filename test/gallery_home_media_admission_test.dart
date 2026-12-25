@@ -5,6 +5,7 @@ import 'package:drift_core/drift_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gallerydrift/main.dart';
+import 'package:gallerydrift/localization.dart';
 import 'package:gallerydrift/screens/photo_detail.dart';
 import 'package:gallerydrift/search/visual_index.dart';
 import 'package:gallerydrift/services/gallery_thumbnail_cache.dart';
@@ -35,6 +36,7 @@ class _Gallery extends LocalGallery {
   _Gallery(this.photos) : stored = photos.map((photo) => photo.id).toSet();
   final List<AssetEntity> photos;
   Set<String> stored;
+  Set<String> selectedIds = {'synthetic-album'};
   PermissionState access = PermissionState.authorized;
   Completer<List<AssetEntity>>? pendingPhotos;
   bool pendingStarted = false;
@@ -42,7 +44,7 @@ class _Gallery extends LocalGallery {
   bool saveBlocked = false;
 
   @override
-  Future<Set<String>> selected() async => {'synthetic-album'};
+  Future<Set<String>> selected() async => {...selectedIds};
   @override
   Future<Set<String>> favorites() async => {...stored};
   @override
@@ -106,6 +108,27 @@ void main() {
     GalleryThumbnailCache.instance.clear();
   });
   tearDown(GalleryThumbnailCache.instance.clear);
+
+  testWidgets('changed persisted album selection invalidates old viewer during full access refresh', (tester) async {
+    final oldPhoto = _Photo('old-album-photo');
+    final newPhoto = _Photo('new-album-photo');
+    final source = _Gallery([oldPhoto]);
+    await _openHome(tester, source, _BlockedIndex());
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    await _openDetail(tester, canvas, oldPhoto);
+    source.selectedIds = {'new-album'};
+    source.photos..clear()..add(newPhoto);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoDetail), findsNothing);
+    final changed = find.text(GalleryLocale.t('mediaAccessChanged'));
+    expect(changed, findsOneWidget);
+    Navigator.of(tester.element(changed)).pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [newPhoto.id]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('a stale canvas callback cannot read a photo after confirmed trash',
       (tester) async {

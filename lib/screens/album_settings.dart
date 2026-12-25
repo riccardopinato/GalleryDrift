@@ -26,6 +26,7 @@ class _AlbumSettingsState extends State<_AlbumSettings>
   final _accessEpoch = MediaAccessEpoch();
   bool _paused = false;
   bool _busy = false;
+  bool _saving = false;
   String? _error;
 
   @override
@@ -71,6 +72,7 @@ class _AlbumSettingsState extends State<_AlbumSettings>
   }
 
   Future<void> _request() async {
+    if (_saving) return;
     final revision = _accessEpoch.begin();
     setState(() { _albums = []; _error = null; _busy = true; });
     try {
@@ -88,13 +90,24 @@ class _AlbumSettingsState extends State<_AlbumSettings>
   }
 
   Future<void> _save() async {
-    await widget.source.saveSelected(_selected);
-    if (mounted) Navigator.pop(context,true);
+    if (!mounted || _busy || _saving || ModalRoute.of(context)?.isCurrent != true) return;
+    final selected = Set<String>.of(_selected);
+    setState(() { _saving = true; _error = null; });
+    try {
+      await widget.source.saveSelected(selected);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = GalleryLocale.t('error'));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(child: Padding(
+    return PopScope(canPop: !_saving, child: SafeArea(child: Padding(
       padding: const EdgeInsets.fromLTRB(20,16,20,20),
       child: SizedBox(height: MediaQuery.sizeOf(context).height * 0.72,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -104,13 +117,13 @@ class _AlbumSettingsState extends State<_AlbumSettings>
           Text(GalleryLocale.t('albums'),
             style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height:12),
-          OutlinedButton.icon(onPressed: _busy ? null : _request,
+          OutlinedButton.icon(onPressed: _busy || _saving ? null : _request,
             icon: const Icon(Icons.photo_library_outlined),
             label: Text(GalleryLocale.t('grant'))),
           if (_error != null) Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(_error!, style: const TextStyle(color: Colors.orangeAccent))),
-          if (_busy) const LinearProgressIndicator(),
+          if (_busy || _saving) const LinearProgressIndicator(),
           Expanded(child: _albums.isEmpty ?
             Center(child: Text(GalleryLocale.t('none'))) :
             ListView.builder(
@@ -120,18 +133,23 @@ class _AlbumSettingsState extends State<_AlbumSettings>
                 return CheckboxListTile(
                   value: _selected.contains(album.id),
                   title: Text(album.name, maxLines: 2),
-                  onChanged: (value) => setState(() {
-                    if (value == true) { _selected.add(album.id); }
-                    else { _selected.remove(album.id); }
-                  }),
+                  onChanged: _saving ? null : (value) {
+                    if (_saving) return;
+                    setState(() {
+                      if (value == true) { _selected.add(album.id); }
+                      else { _selected.remove(album.id); }
+                    });
+                  },
                 );
               })),
           const SizedBox(height:12),
           Row(children: [
-            Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(context,false),
+            Expanded(child: OutlinedButton(onPressed: _saving ? null : () {
+              if (!_saving) Navigator.pop(context,false);
+            },
               child: Text(GalleryLocale.t('cancel')))),
             const SizedBox(width:12),
-            Expanded(child: FilledButton(onPressed: _busy ? null : _save,
+            Expanded(child: FilledButton(onPressed: _busy || _saving ? null : _save,
               child: Text(GalleryLocale.t('apply')))),
           ]),
           const SizedBox(height:18),
@@ -140,13 +158,14 @@ class _AlbumSettingsState extends State<_AlbumSettings>
             for (final code in GalleryLocale.codes) ChoiceChip(
               label: Text(GalleryLocale.names[code]!),
               selected: GalleryLocale.current.value == code,
-              onSelected: (_) async {
+              onSelected: _saving ? null : (_) async {
+                if (_saving) return;
                 await GalleryLocale.select(code);
                 if (mounted) setState((){});
               }),
           ]),
           TextButton.icon(icon: const Icon(Icons.privacy_tip_outlined),
-            onPressed: () => showDialog<void>(context:context,
+            onPressed: _saving ? null : () => showDialog<void>(context:context,
               builder:(ctx)=> AlertDialog(
                 title: Text(GalleryLocale.t('privacy')),
                 content: SingleChildScrollView(
@@ -156,6 +175,6 @@ class _AlbumSettingsState extends State<_AlbumSettings>
             label: Text(GalleryLocale.t('privacy'))),
         ]),
       ),
-    ));
+    )));
   }
 }

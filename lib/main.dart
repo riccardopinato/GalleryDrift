@@ -109,6 +109,12 @@ class _GalleryHomeState extends State<GalleryHome>
     }
     try {
       final selected=await _source.selected();
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
+      if (!selectionChanged &&
+          (selected.length != _selected.length || !selected.containsAll(_selected))) {
+        _openViewEpoch.value++;
+        _visual.cancel();
+      }
       await _favoritesTail;
       final favoritesRevision = _favoritesRevision;
       final favorites=await _source.favorites();
