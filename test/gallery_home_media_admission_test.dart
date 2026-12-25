@@ -40,6 +40,8 @@ class _Gallery extends LocalGallery {
   PermissionState access = PermissionState.authorized;
   Completer<List<AssetEntity>>? pendingPhotos;
   bool pendingStarted = false;
+  int photoQueries = 0;
+  bool failNextQuery = false;
   Completer<void>? nextSave;
   bool saveBlocked = false;
 
@@ -51,6 +53,11 @@ class _Gallery extends LocalGallery {
   Future<PermissionState> permission() async => access;
   @override
   Future<List<AssetEntity>> selectedPhotos(Set<String> selectedIds) async {
+    photoQueries++;
+    if (failNextQuery) {
+      failNextQuery = false;
+      throw StateError('synthetic-private-provider-path');
+    }
     final pending = pendingPhotos;
     if (pending != null) {
       pendingStarted = true;
@@ -108,6 +115,57 @@ void main() {
     GalleryThumbnailCache.instance.clear();
   });
   tearDown(GalleryThumbnailCache.instance.clear);
+
+  testWidgets('transient gallery failure offers a single localized retry', (tester) async {
+    final photo = _Photo('retry-photo');
+    final source = _Gallery([photo])..failNextQuery = true;
+    await tester.pumpWidget(MaterialApp(
+      home: GalleryHome(source: source, visualIndex: _BlockedIndex()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('synthetic-private-provider-path'), findsNothing);
+    expect(find.text(GalleryLocale.t('galleryLoadError')), findsOneWidget);
+    expect(_canvas, findsNothing);
+    expect(source.photoQueries, 1);
+    final retry = find.widgetWithText(FilledButton, GalleryLocale.t('retry'));
+    final stale = tester.widget<FilledButton>(retry).onPressed!;
+    stale();
+    stale();
+    await tester.pumpAndSettle();
+    expect(source.photoQueries, 2);
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [photo.id]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('denied access offers settings and does not query photos', (tester) async {
+    final source = _Gallery([_Photo('denied-photo')])..access = PermissionState.denied;
+    await tester.pumpWidget(MaterialApp(
+      home: GalleryHome(source: source, visualIndex: _BlockedIndex()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text(GalleryLocale.t('denied')), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, GalleryLocale.t('settings')), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, GalleryLocale.t('retry')), findsNothing);
+    expect(source.photoQueries, 0);
+    expect(_canvas, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('empty favorites offers all photos without requery', (tester) async {
+    final photo = _Photo('not-favorite');
+    final source = _Gallery([photo])..stored = {};
+    await _openHome(tester, source, _BlockedIndex());
+    await tester.tap(find.byTooltip(GalleryLocale.t('favorites')));
+    await tester.pumpAndSettle();
+    expect(find.text(GalleryLocale.t('noFavorites')), findsOneWidget);
+    expect(find.text(GalleryLocale.t('noPhotos')), findsNothing);
+    expect(_canvas, findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, GalleryLocale.t('showAllPhotos')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [photo.id]);
+    expect(source.photoQueries, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('changed persisted album selection invalidates old viewer during full access refresh', (tester) async {
     final oldPhoto = _Photo('old-album-photo');
