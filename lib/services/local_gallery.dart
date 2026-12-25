@@ -45,14 +45,47 @@ class LocalGallery {
     }
   }
 
+  Future<void>? _selectionWrite;
+  bool _selectionReadable = true;
+
   Future<Set<String>> selected() async {
     final prefs = await SharedPreferences.getInstance();
+    // Never use optimistic cache while the in-flight write is pending.
+    while (_selectionWrite != null) {
+      try {
+        await _selectionWrite!;
+      } catch (_) {
+        // Failed writes are surfaced to the writer; reads need acknowledgement.
+      }
+    }
+    if (!_selectionReadable) {
+      throw StateError('Album selection unavailable; retry in settings');
+    }
     return (prefs.getStringList(selectedKey) ?? const []).toSet();
   }
 
-  Future<void> saveSelected(Set<String> ids) async {
+  Future<void> saveSelected(Set<String> ids) {
+    if (_selectionWrite != null) {
+      return Future<void>.error(StateError('Album selection already being saved'));
+    }
+    final values = ids.toList()..sort();
+    late final Future<void> write;
+    write = _persistSelected(values).whenComplete(() {
+      if (identical(_selectionWrite, write)) _selectionWrite = null;
+    });
+    _selectionWrite = write;
+    return write;
+  }
+
+  Future<void> _persistSelected(List<String> values) async {
+    // SharedPreferences updates its cache optimistically before platform result.
+    // On any uncertain write, refuse cached reads until explicit successful Apply.
+    _selectionReadable = false;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(selectedKey, ids.toList()..sort());
+    if (!await prefs.setStringList(selectedKey, values)) {
+      throw StateError('Album selection was not saved');
+    }
+    _selectionReadable = true;
   }
 
   Future<Set<String>> favorites() async {
