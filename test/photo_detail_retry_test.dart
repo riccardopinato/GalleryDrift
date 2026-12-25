@@ -30,7 +30,80 @@ class _Album extends AssetPathEntity {
     return photos.sublist(start, end.clamp(start, photos.length).toInt());
   }
 }
+class _CountRetryAlbum extends AssetPathEntity {
+  _CountRetryAlbum(this.photos) : super(id: 'count-fixture', name: 'Count fixture');
+  final List<AssetEntity> photos;
+  final retryCount = Completer<int>();
+  int countCalls = 0;
+  @override
+  Future<int> get assetCountAsync {
+    countCalls++;
+    if (countCalls == 1) {
+      return Future<int>.error(StateError('temporary album count failure'));
+    }
+    return retryCount.future;
+  }
+  @override
+  Future<List<AssetEntity>> getAssetListRange({
+    required int start, required int end, RequestType? type,
+  }) async => photos.sublist(start, end.clamp(start, photos.length).toInt());
+}
 void main() {
+  testWidgets('Retry album count preserves image, suppresses duplicate requests and restores swiping', (tester) async {
+    final photos = [_Photo('first'), _Photo('second')];
+    final album = _CountRetryAlbum(photos);
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos.first, album: album, isFavorite: (_) => false,
+      onFavorite: (_) async {}, onTrashed: (_) async {},
+    )));
+    await tester.pumpAndSettle();
+    final countRetry = find.byKey(const Key('gallerydrift-album-count-retry'));
+    final pageView = find.byKey(const Key('gallerydrift-album-pageview'));
+    expect(album.countCalls, 1);
+    expect(find.text(GalleryLocale.t('albumReadError')), findsOneWidget);
+    expect(find.textContaining('first'), findsOneWidget);
+    expect(tester.widget<PageView>(pageView).childrenDelegate.estimatedChildCount, 1);
+    final stale = tester.widget<TextButton>(countRetry).onPressed!;
+    stale();
+    stale();
+    await tester.pump();
+    expect(album.countCalls, 2);
+    expect(tester.widget<TextButton>(countRetry).onPressed, isNull);
+    expect(find.textContaining('first'), findsOneWidget);
+    album.retryCount.complete(photos.length);
+    await tester.pumpAndSettle();
+    expect(find.text(GalleryLocale.t('albumReadError')), findsNothing);
+    expect(countRetry, findsNothing);
+    stale();
+    await tester.pump();
+    expect(album.countCalls, 2);
+    final pager = tester.widget<PageView>(pageView);
+    expect(pager.childrenDelegate.estimatedChildCount, 2);
+    pager.controller!.jumpToPage(1);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('second'), findsOneWidget);
+    expect(album.countCalls, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('late restored album count never updates disposed viewer', (tester) async {
+    final photos = [_Photo('first'), _Photo('second')];
+    final album = _CountRetryAlbum(photos);
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos.first, album: album, isFavorite: (_) => false,
+      onFavorite: (_) async {}, onTrashed: (_) async {},
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('gallerydrift-album-count-retry')));
+    await tester.pump();
+    expect(album.countCalls, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(find.byType(PhotoDetail), findsNothing);
+    album.retryCount.complete(photos.length);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   for (final empty in [false, true]) {
     testWidgets('Retry recovers active metadata and favorite from ${empty ? "empty range" : "error"}', (tester) async {
       final photos = [_Photo('first'), _Photo('recovered')];

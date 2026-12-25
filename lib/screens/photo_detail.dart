@@ -44,6 +44,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
   AssetEntity? _current;
   bool _busy = false;
   bool _countError = false;
+  bool _countLoading = false;
   int _activationRevision = 0;
   final Map<int, Future<AssetEntity?>> _requests = {};
 
@@ -64,13 +65,21 @@ class _PhotoDetailState extends State<PhotoDetail> {
   }
 
   Future<void> _loadCount() async {
+    final album = widget.album;
+    if (!mounted || album == null || _countLoading) return;
+    setState(() => _countLoading = true);
     try {
-      final count = await widget.album!.assetCountAsync;
+      final count = await album.assetCountAsync;
       if (!mounted) return;
       // Never drop the opened image while an album is changing externally.
-      setState(() => _count = math.max(_index + 1, count));
+      setState(() {
+        _count = math.max(_index + 1, count);
+        _countError = false;
+      });
     } catch (_) {
       if (mounted) setState(() => _countError = true);
+    } finally {
+      if (mounted) setState(() => _countLoading = false);
     }
   }
 
@@ -217,9 +226,18 @@ class _PhotoDetailState extends State<PhotoDetail> {
       body: Column(children: [
         if (_countError) Padding(
           padding: const EdgeInsets.all(8),
-          child: Text(GalleryLocale.t('albumReadError'),
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.orangeAccent))),
+          child: Column(children: [
+            Text(GalleryLocale.t('albumReadError'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.orangeAccent)),
+            TextButton(
+              key: const Key('gallerydrift-album-count-retry'),
+              onPressed: _countLoading ? null : () {
+                if (_countError) unawaited(_loadCount());
+              },
+              child: Text(GalleryLocale.t('retry')),
+            ),
+          ])),
         Expanded(child: PageView.builder(
           key: const Key('gallerydrift-album-pageview'),
           controller: _controller,
