@@ -181,12 +181,17 @@ class LocalGallery {
     final positions = <String, AlbumPosition>{};
     if (selectedIds.isEmpty) return [];
     final paths = await albums();
+    // Do not issue page reads for an invalidated permission/selection scope.
+    if (revision != _positionEpoch) return [];
     final result = <AssetEntity>[];
     final seen = <String>{};
     for (final path in paths) {
       if (!selectedIds.contains(path.id)) continue;
       for (var page = 0; page < 8; page++) {
         final chunk = await path.getAssetListPaged(page: page, size: 100);
+        // A refresh or permission change can invalidate this in-flight page.
+        // Stop before reading another page or rebuilding private positions.
+        if (revision != _positionEpoch) return [];
         for (var i = 0; i < chunk.length; i++) {
           final item = chunk[i];
           if (seen.add(item.id)) {
