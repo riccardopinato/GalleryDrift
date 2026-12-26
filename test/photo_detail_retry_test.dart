@@ -49,7 +49,53 @@ class _CountRetryAlbum extends AssetPathEntity {
     required int start, required int end, RequestType? type,
   }) async => photos.sublist(start, end.clamp(start, photos.length).toInt());
 }
+class _StrictBoundAlbum extends AssetPathEntity {
+  _StrictBoundAlbum(this.photos) : super(id: 'strict-count', name: 'Strict count');
+  final List<AssetEntity> photos;
+  final count = Completer<int>();
+  final ranges = <String>[];
+
+  @override
+  Future<int> get assetCountAsync => count.future;
+
+  @override
+  Future<List<AssetEntity>> getAssetListRange({
+    required int start, required int end, RequestType? type,
+  }) async {
+    ranges.add('$start:$end');
+    if (!count.isCompleted || start < 0 || end > photos.length) {
+      throw RangeError('Unknown or exceeded provider count');
+    }
+    return photos.sublist(start, end);
+  }
+}
+
 void main() {
+  testWidgets('Direct jump to partial final page waits for count and stays bounded', (tester) async {
+    final photos = [for (var i = 0; i < 65; i++) _Photo('strict-$i')];
+    final album = _StrictBoundAlbum(photos);
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos[60], album: album, initialIndex: 60,
+      isFavorite: (_) => false,
+      onFavorite: (_) async {}, onTrashed: (_) async {},
+    )));
+    await tester.pumpAndSettle();
+    final pageView = find.byKey(const Key('gallerydrift-album-pageview'));
+    expect(album.ranges, isEmpty);
+    expect(find.textContaining('strict-60'), findsOneWidget);
+    expect(tester.widget<PageView>(pageView).physics, isA<NeverScrollableScrollPhysics>());
+    album.count.complete(photos.length);
+    await tester.pumpAndSettle();
+    final pager = tester.widget<PageView>(pageView);
+    expect(pager.physics, isNot(isA<NeverScrollableScrollPhysics>()));
+    pager.controller!.jumpToPage(64);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('strict-64'), findsOneWidget);
+    expect(album.ranges, contains('64:65'));
+    expect(album.ranges, isNot(contains('64:128')));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Retry album count preserves image, suppresses duplicate requests and restores swiping', (tester) async {
     final photos = [_Photo('first'), _Photo('second')];
     final album = _CountRetryAlbum(photos);

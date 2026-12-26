@@ -41,6 +41,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
   AlbumPager<AssetEntity>? _pager;
   late int _index;
   late int _count;
+  int? _knownAlbumCount;
   AssetEntity? _current;
   bool _busy = false;
   bool _countError = false;
@@ -73,8 +74,12 @@ class _PhotoDetailState extends State<PhotoDetail> {
       if (!mounted) return;
       // Never drop the opened image while an album is changing externally.
       setState(() {
-        _count = math.max(_index + 1, count);
+        _knownAlbumCount = math.max(0, count);
+        _count = math.max(_index + 1, _knownAlbumCount!);
         _countError = false;
+        // Pending child placeholders before count admission must not be
+        // cached after the true exclusive MediaStore bound becomes known.
+        _requests.clear();
       });
     } catch (_) {
       if (mounted) setState(() => _countError = true);
@@ -83,12 +88,22 @@ class _PhotoDetailState extends State<PhotoDetail> {
     }
   }
 
-  Future<AssetEntity?> _assetAt(int index) => _requests.putIfAbsent(
-    index,
-    () => _pager?.at(index) ?? Future<AssetEntity?>.value(widget.asset),
-  );
+  Future<AssetEntity?> _assetAt(int index) {
+    final pager = _pager;
+    if (pager == null) return Future<AssetEntity?>.value(widget.asset);
+    final totalCount = _knownAlbumCount;
+    if (totalCount == null) {
+      // PageView may eagerly construct neighboring children before count
+      // resolves. Keep the tapped photo, not speculative provider reads.
+      return _requests.putIfAbsent(index, () => Future<AssetEntity?>.value(
+          index == math.max(0, widget.initialIndex) ? widget.asset : null));
+    }
+    return _requests.putIfAbsent(
+        index, () => pager.at(index, totalCount: totalCount));
+  }
 
   Future<void> _activate(int index, {bool retry = false}) async {
+    if (widget.album != null && _knownAlbumCount == null) return;
     if (index == _index && !retry) return;
     final revision = ++_activationRevision;
     setState(() {
@@ -100,8 +115,9 @@ class _PhotoDetailState extends State<PhotoDetail> {
     // Gallery-only metadata warmup; PageView remains responsive if MediaStore
     // is slow or fails. AlbumPager evicts failures for foreground retry.
     final pager = _pager;
-    if (pager != null) {
-      unawaited(pager.prefetchNext(index, totalCount: _count)
+    final totalCount = _knownAlbumCount;
+    if (pager != null && totalCount != null) {
+      unawaited(pager.prefetchNext(index, totalCount: totalCount)
           .catchError((Object _) {}));
     }
     _requests.removeWhere((key, _) => (key - index).abs() > 3);
@@ -250,6 +266,8 @@ class _PhotoDetailState extends State<PhotoDetail> {
         Expanded(child: PageView.builder(
           key: const Key('gallerydrift-album-pageview'),
           controller: _controller,
+          physics: widget.album != null && _knownAlbumCount == null
+              ? const NeverScrollableScrollPhysics() : null,
           itemCount: _count,
           onPageChanged: _activate,
           itemBuilder: (context, index) => FutureBuilder<AssetEntity?>(
