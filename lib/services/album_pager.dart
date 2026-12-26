@@ -9,21 +9,44 @@ class AlbumPager<T> {
   final AlbumRangeReader<T> readRange;
   final int pageSize;
 
-  final Map<int, Future<List<T>>> _pages = {};
+  final Map<int, _AlbumPage<T>> _pages = {};
   final Map<int, T> _seed = {};
 
   void prime(int index, T item) {
     if (index >= 0) _seed[index] = item;
   }
 
-  Future<T?> at(int index) async {
+  _AlbumPage<T> _requestPage(int page, int end, {int? unboundedIndex}) {
+    final prior = _pages[page];
+    // An unknown count can reuse a narrower successful warmup when that
+    // request covers the desired position. A known count must match exactly;
+    // a growing/shrinking last page cannot inherit a stale bounded snapshot.
+    if (prior != null &&
+        (prior.end == end ||
+            (unboundedIndex != null && unboundedIndex < prior.end))) {
+      return prior;
+    }
+    final start = page * pageSize;
+    final request = _AlbumPage<T>(end, Future<List<T>>.sync(
+      () => readRange(start, end)));
+    _pages[page] = request;
+    return request;
+  }
+
+  Future<T?> at(int index, {int? totalCount}) async {
     if (index < 0) return null;
+    // An explicitly opened image may outlive a concurrently changed album.
+    // Preserve its seed without making an out-of-range platform request.
     if (_seed.containsKey(index)) return _seed[index];
+    if (totalCount != null && index >= totalCount) return null;
     final page = index ~/ pageSize;
-    final request = _pages.putIfAbsent(page, () =>
-        readRange(page * pageSize, (page + 1) * pageSize));
+    final fullEnd = (page + 1) * pageSize;
+    final end = totalCount != null && totalCount < fullEnd
+        ? totalCount : fullEnd;
+    final request = _requestPage(page, end,
+        unboundedIndex: totalCount == null ? index : null);
     try {
-      final items = await request;
+      final items = await request.future;
       final offset = index % pageSize;
       if (offset < items.length) return items[offset];
       if (identical(_pages[page], request)) _pages.remove(page);
@@ -51,10 +74,9 @@ class AlbumPager<T> {
     final boundedEnd = nextStart + pageSize < totalCount
         ? nextStart + pageSize : totalCount;
     final page = nextStart ~/ pageSize;
-    final request =
-        _pages.putIfAbsent(page, () => readRange(nextStart, boundedEnd));
+    final request = _requestPage(page, boundedEnd);
     try {
-      await request;
+      await request.future;
     } catch (_) {
       if (identical(_pages[page], request)) _pages.remove(page);
       rethrow;
@@ -74,4 +96,11 @@ class AlbumPager<T> {
     _pages.clear();
     _seed.clear();
   }
+}
+
+class _AlbumPage<T> {
+  const _AlbumPage(this.end, this.future);
+
+  final int end;
+  final Future<List<T>> future;
 }

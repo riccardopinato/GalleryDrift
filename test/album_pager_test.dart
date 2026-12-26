@@ -66,6 +66,53 @@ void main() {
     expect(ranges, ['8:9']);
   });
 
+  test('direct foreground read bounds last page and refuses beyond count', () async {
+    final ranges = <String>[];
+    final pager = AlbumPager<int>(pageSize: 4, readRange: (start, end) async {
+      if (end > 9) throw RangeError('Provider count exceeded');
+      ranges.add('$start:$end');
+      return [for (var i = start; i < end; i++) i];
+    });
+    expect(await pager.at(8, totalCount: 9), 8);
+    expect(await pager.at(8, totalCount: 9), 8);
+    expect(await pager.at(9, totalCount: 9), isNull);
+    expect(await pager.at(0, totalCount: 0), isNull);
+    expect(ranges, ['8:9']);
+  });
+
+  test('known last page is refreshed on growth and shrink', () async {
+    final ranges = <String>[];
+    final pager = AlbumPager<int>(pageSize: 4, readRange: (start, end) async {
+      ranges.add('$start:$end');
+      return [for (var i = start; i < end; i++) i];
+    });
+    await pager.prefetchNext(7, totalCount: 9);
+    expect(await pager.at(8, totalCount: 9), 8);
+    expect(await pager.at(10, totalCount: 11), 10);
+    expect(await pager.at(8, totalCount: 9), 8);
+    expect(await pager.at(10, totalCount: 9), isNull);
+    expect(ranges, ['8:9', '8:11', '8:9']);
+  });
+
+  test('stale failed short bound cannot evict wider replacement', () async {
+    final short = Completer<List<int>>();
+    final longer = Completer<List<int>>();
+    var calls = 0;
+    final pager = AlbumPager<int>(pageSize: 4, readRange: (start, end) {
+      calls++;
+      return end == 9 ? short.future : longer.future;
+    });
+    final failed = expectLater(pager.at(8, totalCount: 9), throwsStateError);
+    final replacement = pager.at(10, totalCount: 11);
+    short.completeError(StateError('stale count'));
+    await failed;
+    final reused = pager.at(9, totalCount: 11);
+    longer.complete([8, 9, 10]);
+    expect(await replacement, 10);
+    expect(await reused, 9);
+    expect(calls, 2);
+  });
+
   test('page reader preserves album order beyond 800 without full loading', () async {
     final ranges = <String>[];
     final pager = AlbumPager<int>(
