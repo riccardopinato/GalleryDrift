@@ -104,6 +104,7 @@ class _BlockedIndex extends VisualIndex {
   }
 
   void finish(String id) => requests[id]!.complete();
+  void fail(String id) => requests[id]!.completeError(StateError('synthetic index removal failure'));
 }
 
 Finder get _canvas => find.byType(DriftCanvas<AssetEntity>);
@@ -232,6 +233,29 @@ void main() {
       await first;
     }
     expect(source.stored, {'c'});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('confirmed trash propagates index storage failure while removing local photo and favorite',
+      (tester) async {
+    final a = _Photo('trash');
+    final b = _Photo('keep');
+    final source = _Gallery([a, b]);
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    final detail = await _openDetail(tester, canvas, a);
+
+    final failure = expectLater(detail.onTrashed(a), throwsStateError);
+    index.fail(a.id);
+    // The parent callback must report the failed metadata cleanup even
+    // though the OS trash has already succeeded. PhotoDetail owns the
+    // existing localized warning; do not re-attempt native trash.
+    await failure;
+    expect(source.stored, {b.id});
+    Navigator.of(tester.element(find.byType(PhotoDetail))).pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [b.id]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
