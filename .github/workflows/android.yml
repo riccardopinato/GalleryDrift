@@ -156,8 +156,9 @@ jobs:
             build/p2-evidence/dex-report.json
             build/p2-evidence/android-runtime-sdk.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - name: Upload internal QA signer evidence only
+        uses: actions/upload-artifact@v4
         with:
-          name: GalleryDrift-ARM64-internal-${{ github.sha }}
-          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          name: GalleryDrift-ARM64-internal-signer-evidence-${{ github.sha }}
+          path: build/internal-apk-signer-report.txt
           if-no-files-found: error
