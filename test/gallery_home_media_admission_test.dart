@@ -44,11 +44,19 @@ class _Gallery extends LocalGallery {
   bool failNextQuery = false;
   Completer<void>? nextSave;
   bool saveBlocked = false;
+  bool commitBeforeSaveError = false;
+  bool failNextFavoriteRead = false;
 
   @override
   Future<Set<String>> selected() async => {...selectedIds};
   @override
-  Future<Set<String>> favorites() async => {...stored};
+  Future<Set<String>> favorites() async {
+    if (failNextFavoriteRead) {
+      failNextFavoriteRead = false;
+      throw StateError('uncertain recovery read failed');
+    }
+    return {...stored};
+  }
   @override
   Future<PermissionState> permission() async => access;
   @override
@@ -71,7 +79,12 @@ class _Gallery extends LocalGallery {
     nextSave = null;
     if (pending != null) {
       saveBlocked = true;
-      await pending.future;
+      try {
+        await pending.future;
+      } catch (_) {
+        if (commitBeforeSaveError) stored = {...ids};
+        rethrow;
+      }
     }
     stored = {...ids};
   }
@@ -315,6 +328,58 @@ void main() {
     expect(source.stored, {b.id});
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('a later favorite toggle preserves an earlier uncertain committed write',
+      (tester) async {
+    final a = _Photo('uncertain-favorite');
+    final b = _Photo('next-favorite');
+    final c = _Photo('keep');
+    final source = _Gallery([a, b, c])..stored = {c.id};
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    final detail = await _openDetail(tester, canvas, a);
+    final holdSave = Completer<void>();
+    source.nextSave = holdSave;
+    source.commitBeforeSaveError = true;
+    final failed = expectLater(detail.onFavorite(a), throwsStateError);
+    await tester.pump();
+    expect(source.saveBlocked, isTrue);
+    holdSave.completeError(StateError('uncertain write committed'));
+    await failed;
+    expect(source.stored, {a.id, c.id});
+    await detail.onFavorite(b);
+    expect(source.stored, {a.id, b.id, c.id});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final recoveryReadable in [true, false]) {
+    testWidgets('same-photo retry follows visible favorite intent; recoveryReadable=$recoveryReadable',
+        (tester) async {
+      final a = _Photo('uncertain-same');
+      final b = _Photo('keep-same');
+      final source = _Gallery([a, b])..stored = {b.id};
+      final index = _BlockedIndex();
+      await _openHome(tester, source, index);
+      final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+      final detail = await _openDetail(tester, canvas, a);
+      final holdSave = Completer<void>();
+      source.nextSave = holdSave;
+      source.commitBeforeSaveError = true;
+      final failed = expectLater(detail.onFavorite(a), throwsStateError);
+      await tester.pump();
+      expect(source.saveBlocked, isTrue);
+      source.failNextFavoriteRead = !recoveryReadable;
+      holdSave.completeError(StateError('uncertain write committed'));
+      await failed;
+      await tester.pump();
+      expect(source.stored, {a.id, b.id});
+      expect(detail.isFavorite(a), recoveryReadable);
+      await detail.onFavorite(a);
+      expect(source.stored, recoveryReadable ? {b.id} : {a.id, b.id});
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('failed favorite write does not poison subsequent mutation',
       (tester) async {

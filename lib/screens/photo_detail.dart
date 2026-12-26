@@ -164,6 +164,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
       if (yes != true || !mounted) return;
       final moveToTrash = kDebugMode ? widget.moveToTrashForTest : null;
       final onTrashed = widget.onTrashed;
+      final messenger = ScaffoldMessenger.maybeOf(context);
       final moved = await (moveToTrash != null
           ? moveToTrash([target])
           : PhotoManager.editor.android.moveToTrash([target]));
@@ -171,8 +172,16 @@ class _PhotoDetailState extends State<PhotoDetail> {
         // Permission revalidation may dispose this page while Android is
         // awaiting consent. Reconcile only the explicitly confirmed ID even
         // after disposal; the parent owns cache/favorite/index invalidation.
-        await onTrashed(target);
-        if (mounted) Navigator.pop(context);
+        try {
+          await onTrashed(target);
+        } catch (_) {
+          if (messenger?.mounted ?? false) {
+            messenger!.showSnackBar(SnackBar(
+              content: Text(GalleryLocale.t('trashMetadataError'))));
+          }
+        } finally {
+          if (mounted) Navigator.pop(context);
+        }
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(GalleryLocale.t('error'))));

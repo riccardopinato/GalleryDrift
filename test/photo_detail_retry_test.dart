@@ -177,6 +177,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('confirmed native trash closes viewer even when metadata write fails',
+      (tester) async {
+    final photo = _Photo('confirmed-metadata-failure');
+    final confirmed = <String>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+      builder: (context) => TextButton(
+        onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => PhotoDetail(
+            asset: photo,
+            isFavorite: (_) => false,
+            onFavorite: (_) async {},
+            onTrashed: (asset) async {
+              confirmed.add(asset.id);
+              throw StateError('auxiliary metadata persistence failure');
+            },
+            moveToTrashForTest: (assets) async => [assets.single.id],
+          ),
+        )),
+        child: const Text('Open confirmed trash fixture'),
+      ),
+    ))));
+    await tester.tap(find.text('Open confirmed trash fixture'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(GalleryLocale.t('trash')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, GalleryLocale.t('trash')));
+    await tester.pumpAndSettle();
+    expect(confirmed, [photo.id]);
+    expect(find.byType(PhotoDetail), findsNothing);
+    expect(find.text('Open confirmed trash fixture'), findsOneWidget);
+    expect(find.text(GalleryLocale.t('trashMetadataError')), findsOneWidget);
+    expect(find.text(GalleryLocale.t('error')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('cancel and unconfirmed native result never reconcile a trash',
       (tester) async {
     final photo = _Photo('not-confirmed');
