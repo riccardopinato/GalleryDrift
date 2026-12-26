@@ -196,12 +196,33 @@ class _GalleryHomeState extends State<GalleryHome>
 
   Future<void> _toggleFavorite(AssetEntity photo, int viewEpoch) =>
       _queueFavoriteMutation(() async {
-        if (!mounted || _paused || _checkingAccess.value ||
-            viewEpoch != _openViewEpoch.value ||
-            _trashedSinceRefresh.contains(photo.id)) return;
-        final next={..._favorites};
-        if (!next.add(photo.id)) next.remove(photo.id);
-        await _source.saveFavorites(next);
+        bool canMutate() => mounted && !_paused && !_checkingAccess.value &&
+            viewEpoch == _openViewEpoch.value &&
+            !_trashedSinceRefresh.contains(photo.id);
+        if (!canMutate()) return;
+        final desired = !_favorites.contains(photo.id);
+        final next = await _source.favorites();
+        if (!canMutate()) return;
+        if (desired) {
+          next.add(photo.id);
+        } else {
+          next.remove(photo.id);
+        }
+        try {
+          await _source.saveFavorites(next);
+        } catch (_) {
+          try {
+            final actual = await _source.favorites();
+            if (mounted) setState(() {
+              _favoritesRevision++;
+              _favorites = actual.difference(_trashedSinceRefresh);
+            });
+          } catch (_) {
+            // Last known UI retained; the next mutation requires a durable
+            // read and applies the visible intent, not a blind disk toggle.
+          }
+          rethrow;
+        }
         if (mounted) setState(() {
           _favoritesRevision++;
           _favorites = next.difference(_trashedSinceRefresh);
@@ -230,8 +251,15 @@ class _GalleryHomeState extends State<GalleryHome>
         // Serialize with an already-started favorite toggle, and compute the
         // latest set at execution time. Even a formerly non-favorite ID may
         // have a pending toggle which needs to be removed from preferences.
-        _queueFavoriteMutation(() => _source.saveFavorites(
-            _favorites.difference(_trashedSinceRefresh))),
+        _queueFavoriteMutation(() async {
+          final current = await _source.favorites();
+          final next = current.difference(_trashedSinceRefresh);
+          await _source.saveFavorites(next);
+          if (mounted) setState(() {
+            _favoritesRevision++;
+            _favorites = next.difference(_trashedSinceRefresh);
+          });
+        }),
         _visual.forget(photo.id),
       ]);
     } finally {

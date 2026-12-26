@@ -81,6 +81,10 @@ class LocalGallery {
     // SharedPreferences updates its cache optimistically before platform result.
     // On any uncertain write, refuse cached reads until explicit successful Apply.
     _selectionReadable = false;
+    // A favorite recovery reloads the shared preference cache. Do not start
+    // an optimistic selection write until that reload has completed.
+    final reload = _favoritesReload;
+    if (reload != null) await reload;
     final prefs = await SharedPreferences.getInstance();
     if (!await prefs.setStringList(selectedKey, values)) {
       throw StateError('Album selection was not saved');
@@ -88,14 +92,75 @@ class LocalGallery {
     _selectionReadable = true;
   }
 
+  Future<void>? _favoritesWrite;
+  Future<void>? _favoritesReload;
+  bool _favoritesNeedsReload = false;
+
   Future<Set<String>> favorites() async {
     final prefs = await SharedPreferences.getInstance();
-    return (prefs.getStringList(favoritesKey) ?? const []).toSet();
+    while (true) {
+      if (_favoritesWrite != null) {
+        try {
+          await _favoritesWrite!;
+        } catch (_) {
+          // The writer reports failure. Read actual persistence, not its cache.
+        }
+      } else if (_favoritesNeedsReload) {
+        // reload() refreshes the whole legacy SharedPreferences cache, so
+        // never run it during a pending optimistic album selection write.
+        final selectionWrite = _selectionWrite;
+        if (selectionWrite != null) {
+          try {
+            await selectionWrite;
+          } catch (_) {
+            // selected() separately remains fail-closed after this failure.
+          }
+        } else {
+          await _reloadFavorites(prefs);
+        }
+      } else {
+        return (prefs.getStringList(favoritesKey) ?? const []).toSet();
+      }
+    }
   }
 
-  Future<void> saveFavorites(Set<String> ids) async {
+  Future<void> _reloadFavorites(SharedPreferences prefs) {
+    final active = _favoritesReload;
+    if (active != null) return active;
+    late final Future<void> reload;
+    reload = prefs.reload().then<void>((_) {
+      _favoritesNeedsReload = false;
+    }).whenComplete(() {
+      if (identical(_favoritesReload, reload)) _favoritesReload = null;
+    });
+    _favoritesReload = reload;
+    return reload;
+  }
+
+  Future<void> saveFavorites(Set<String> ids) {
+    if (_favoritesWrite != null) {
+      return Future<void>.error(StateError('Favorites already being saved'));
+    }
+    final values = ids.toList()..sort();
+    late final Future<void> write;
+    write = _persistFavorites(values).whenComplete(() {
+      if (identical(_favoritesWrite, write)) _favoritesWrite = null;
+    });
+    _favoritesWrite = write;
+    return write;
+  }
+
+  Future<void> _persistFavorites(List<String> values) async {
+    final reload = _favoritesReload;
+    if (reload != null) await reload;
+    // SharedPreferences can change its cache before the native result arrives.
+    // After an unacknowledged write, reload durable data on the next read.
+    _favoritesNeedsReload = true;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(favoritesKey, ids.toList()..sort());
+    if (!await prefs.setStringList(favoritesKey, values)) {
+      throw StateError('Favorites were not saved');
+    }
+    _favoritesNeedsReload = false;
   }
 
   Future<PermissionState> permission() =>
