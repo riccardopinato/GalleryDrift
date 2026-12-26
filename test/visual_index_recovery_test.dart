@@ -176,7 +176,7 @@ void main() {
     await seedIndex();
     final original = await cacheFile.readAsString();
     failRename = true;
-    await index.forget('a'); // reports the failure instead of an unhandled Future
+    await expectLater(index.forget('a'), throwsA(isA<FileSystemException>()));
     expect(index.errors, 1);
     expect(await cacheFile.readAsString(), original);
     expect(await File('${cacheFile.path}.tmp').exists(), isFalse);
@@ -188,7 +188,7 @@ void main() {
   test('forget storage I/O failure is reported and queue remains usable', () async {
     await seedIndex();
     failPersist = true;
-    await index.forget('a');
+    await expectLater(index.forget('a'), throwsA(isA<FileSystemException>()));
     expect(index.errors, 1);
     expect(persistedAssets().keys, ['a', 'b']);
     failPersist = false;

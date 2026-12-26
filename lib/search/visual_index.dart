@@ -246,6 +246,9 @@ class VisualIndex extends ChangeNotifier {
       await _persist(epoch);
     } catch (_) {
       errors++;
+      // The confirmed trash workflow must not mistake an unsuccessful
+      // persistent metadata removal for a completed reconciliation.
+      rethrow;
     } finally {
       _pendingMutations--;
       _emit();
