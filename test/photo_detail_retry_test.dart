@@ -165,7 +165,8 @@ void main() {
         onAlbumScopeChanged: () => scopeChanges++,
       )));
       await tester.pumpAndSettle();
-      final favorite = find.byTooltip(GalleryLocale.t('favorites'));
+      final favorite = find.byWidgetPredicate((widget) =>
+          widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
       expect(tester.widget<IconButton>(favorite).onPressed, isNull);
       expect(album.ranges, isEmpty);
       album.count.complete(photos.length);
@@ -192,7 +193,8 @@ void main() {
     )));
     await tester.pumpAndSettle();
     final countRetry = find.byKey(const Key('gallerydrift-album-count-retry'));
-    final favorite = find.byTooltip(GalleryLocale.t('favorites'));
+    final favorite = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
     final pageView = find.byKey(const Key('gallerydrift-album-pageview'));
     expect(album.anchorCalls, 1);
     expect(countRetry, findsOneWidget);
@@ -219,7 +221,8 @@ void main() {
     )));
     await tester.pumpAndSettle();
     final countRetry = find.byKey(const Key('gallerydrift-album-count-retry'));
-    final favorite = find.byTooltip(GalleryLocale.t('favorites'));
+    final favorite = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
     final pageView = find.byKey(const Key('gallerydrift-album-pageview'));
     expect(album.countCalls, 1);
     expect(album.anchorCalls, 1);
