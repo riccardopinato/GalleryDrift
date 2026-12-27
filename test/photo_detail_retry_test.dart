@@ -19,12 +19,13 @@ class _Album extends AssetPathEntity {
   final bool empty;
   final List<AssetEntity> photos;
   final _calls = <int>[];
-  int anchorCalls = 0;
+  final _anchorCalls = <int>[];
+  int get anchorCalls => _anchorCalls.length;
   int get calls => _calls.length;
   @override Future<int> get assetCountAsync async => photos.length;
   @override Future<List<AssetEntity>> getAssetListRange({required int start, required int end, RequestType? type}) async {
     if (start == 0 && end == 1) {
-      anchorCalls++;
+      _anchorCalls.add(anchorCalls + 1);
       return photos.sublist(0, 1);
     }
     _calls.add(start);
@@ -78,7 +79,8 @@ class _StrictBoundAlbum extends AssetPathEntity {
 class _AnchorRetryAlbum extends AssetPathEntity {
   _AnchorRetryAlbum(this.photos) : super(id: 'anchor-retry', name: 'Anchor retry');
   final List<AssetEntity> photos;
-  int anchorCalls = 0;
+  final _anchorCalls = <int>[];
+  int get anchorCalls => _anchorCalls.length;
 
   @override
   Future<int> get assetCountAsync async => photos.length;
@@ -88,7 +90,7 @@ class _AnchorRetryAlbum extends AssetPathEntity {
     required int start, required int end, RequestType? type,
   }) async {
     if (start == 0 && end == 1) {
-      anchorCalls++;
+      _anchorCalls.add(anchorCalls + 1);
       if (anchorCalls == 1) return [];
     }
     return photos.sublist(start, end);
@@ -99,12 +101,14 @@ class _ChangingCountAlbum extends AssetPathEntity {
   _ChangingCountAlbum(this.photos) : super(id: 'changing-count', name: 'Changing count');
   final List<AssetEntity> photos;
   final firstAnchor = Completer<List<AssetEntity>>();
-  int countCalls = 0;
-  int anchorCalls = 0;
+  final _countCalls = <int>[];
+  int get countCalls => _countCalls.length;
+  final _anchorCalls = <int>[];
+  int get anchorCalls => _anchorCalls.length;
 
   @override
   Future<int> get assetCountAsync async {
-    countCalls++;
+    _countCalls.add(countCalls + 1);
     return countCalls == 1 ? photos.length : photos.length - 1;
   }
 
@@ -113,7 +117,7 @@ class _ChangingCountAlbum extends AssetPathEntity {
     required int start, required int end, RequestType? type,
   }) async {
     if (start == 0 && end == 1) {
-      anchorCalls++;
+      _anchorCalls.add(anchorCalls + 1);
       if (anchorCalls == 1) return firstAnchor.future;
     }
     return photos.sublist(start, end);

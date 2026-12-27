@@ -115,11 +115,12 @@ class _DelayedAnchorAlbum extends AssetPathEntity {
   _DelayedAnchorAlbum() : super(id: 'synthetic-album', name: 'Delayed anchor');
   final anchor = Completer<List<AssetEntity>>();
   final ranges = <String>[];
-  int countCalls = 0;
+  final _countCalls = <int>[];
+  int get countCalls => _countCalls.length;
 
   @override
   Future<int> get assetCountAsync async {
-    countCalls++;
+    _countCalls.add(countCalls + 1);
     return 1;
   }
 
