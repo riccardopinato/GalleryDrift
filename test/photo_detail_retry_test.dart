@@ -19,9 +19,15 @@ class _Album extends AssetPathEntity {
   final bool empty;
   final List<AssetEntity> photos;
   final _calls = <int>[];
+  final _anchorCalls = <int>[];
+  int get anchorCalls => _anchorCalls.length;
   int get calls => _calls.length;
   @override Future<int> get assetCountAsync async => photos.length;
   @override Future<List<AssetEntity>> getAssetListRange({required int start, required int end, RequestType? type}) async {
+    if (start == 0 && end == 1) {
+      _anchorCalls.add(anchorCalls + 1);
+      return photos.sublist(0, 1);
+    }
     _calls.add(start);
     if (calls == 1) {
       if (empty) return [];
@@ -70,6 +76,54 @@ class _StrictBoundAlbum extends AssetPathEntity {
   }
 }
 
+class _AnchorRetryAlbum extends AssetPathEntity {
+  _AnchorRetryAlbum(this.photos) : super(id: 'anchor-retry', name: 'Anchor retry');
+  final List<AssetEntity> photos;
+  final _anchorCalls = <int>[];
+  int get anchorCalls => _anchorCalls.length;
+
+  @override
+  Future<int> get assetCountAsync async => photos.length;
+
+  @override
+  Future<List<AssetEntity>> getAssetListRange({
+    required int start, required int end, RequestType? type,
+  }) async {
+    if (start == 0 && end == 1) {
+      _anchorCalls.add(anchorCalls + 1);
+      if (anchorCalls == 1) return [];
+    }
+    return photos.sublist(start, end);
+  }
+}
+
+class _ChangingCountAlbum extends AssetPathEntity {
+  _ChangingCountAlbum(this.photos) : super(id: 'changing-count', name: 'Changing count');
+  final List<AssetEntity> photos;
+  final firstAnchor = Completer<List<AssetEntity>>();
+  final _countCalls = <int>[];
+  int get countCalls => _countCalls.length;
+  final _anchorCalls = <int>[];
+  int get anchorCalls => _anchorCalls.length;
+
+  @override
+  Future<int> get assetCountAsync async {
+    _countCalls.add(countCalls + 1);
+    return countCalls == 1 ? photos.length : photos.length - 1;
+  }
+
+  @override
+  Future<List<AssetEntity>> getAssetListRange({
+    required int start, required int end, RequestType? type,
+  }) async {
+    if (start == 0 && end == 1) {
+      _anchorCalls.add(anchorCalls + 1);
+      if (anchorCalls == 1) return firstAnchor.future;
+    }
+    return photos.sublist(start, end);
+  }
+}
+
 void main() {
   testWidgets('Direct jump to partial final page waits for count and stays bounded', (tester) async {
     final photos = [for (var i = 0; i < 65; i++) _Photo('strict-$i')];
@@ -93,6 +147,98 @@ void main() {
     expect(find.textContaining('strict-64'), findsOneWidget);
     expect(album.ranges, contains('64:65'));
     expect(album.ranges, isNot(contains('64:128')));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final shrunk in [false, true]) {
+    testWidgets('stale album anchor cannot admit ghost pages (shrunk=$shrunk)', (tester) async {
+      final original = _Photo('opened-from-old-catalog');
+      final photos = [_Photo('current-first'), _Photo('current-second')];
+      final album = _StrictBoundAlbum(photos);
+      final favored = <String>[];
+      var scopeChanges = 0;
+      await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+        asset: original, album: album, initialIndex: shrunk ? 5 : 0,
+        isFavorite: (_) => false,
+        onFavorite: (asset) async { favored.add(asset.id); },
+        onTrashed: (_) async {},
+        onAlbumScopeChanged: () => scopeChanges++,
+      )));
+      await tester.pumpAndSettle();
+      final favorite = find.byWidgetPredicate((widget) =>
+          widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
+      expect(tester.widget<IconButton>(favorite).onPressed, isNull);
+      expect(album.ranges, isEmpty);
+      album.count.complete(photos.length);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('gallerydrift-album-pageview')), findsNothing);
+      expect(find.text(GalleryLocale.t('albumChanged')), findsOneWidget);
+      expect(favorite, findsNothing);
+      expect(favored, isEmpty);
+      expect(scopeChanges, 1);
+      expect(album.ranges, shrunk ? isEmpty : ['0:1']);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('temporary empty anchor remains retryable without admitting mutations', (tester) async {
+    final photos = [_Photo('initial'), _Photo('following')];
+    final album = _AnchorRetryAlbum(photos);
+    final favored = <String>[];
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos.first, album: album,
+      isFavorite: (_) => false,
+      onFavorite: (asset) async { favored.add(asset.id); },
+      onTrashed: (_) async {},
+    )));
+    await tester.pumpAndSettle();
+    final countRetry = find.byKey(const Key('gallerydrift-album-count-retry'));
+    final favorite = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
+    final pageView = find.byKey(const Key('gallerydrift-album-pageview'));
+    expect(album.anchorCalls, 1);
+    expect(countRetry, findsOneWidget);
+    expect(tester.widget<IconButton>(favorite).onPressed, isNull);
+    expect(tester.widget<PageView>(pageView).physics, isA<NeverScrollableScrollPhysics>());
+    await tester.tap(countRetry);
+    await tester.pumpAndSettle();
+    expect(album.anchorCalls, 2);
+    expect(countRetry, findsNothing);
+    expect(tester.widget<IconButton>(favorite).onPressed, isNotNull);
+    await tester.tap(favorite);
+    await tester.pumpAndSettle();
+    expect(favored, ['initial']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('count shrink during delayed anchor requires a fresh admission', (tester) async {
+    final photos = [_Photo('anchor'), _Photo('next'), _Photo('removed-last')];
+    final album = _ChangingCountAlbum(photos);
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos.first, album: album,
+      isFavorite: (_) => false,
+      onFavorite: (_) async {}, onTrashed: (_) async {},
+    )));
+    await tester.pumpAndSettle();
+    final countRetry = find.byKey(const Key('gallerydrift-album-count-retry'));
+    final favorite = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
+    final pageView = find.byKey(const Key('gallerydrift-album-pageview'));
+    expect(album.countCalls, 1);
+    expect(album.anchorCalls, 1);
+    album.firstAnchor.complete([photos.first]);
+    await tester.pumpAndSettle();
+    expect(album.countCalls, 2);
+    expect(countRetry, findsOneWidget);
+    expect(tester.widget<IconButton>(favorite).onPressed, isNull);
+    expect(tester.widget<PageView>(pageView).childrenDelegate.estimatedChildCount, 1);
+    await tester.tap(countRetry);
+    await tester.pumpAndSettle();
+    expect(album.countCalls, 4);
+    expect(album.anchorCalls, 2);
+    expect(countRetry, findsNothing);
+    expect(tester.widget<PageView>(pageView).childrenDelegate.estimatedChildCount, 2);
+    expect(tester.widget<IconButton>(favorite).onPressed, isNotNull);
     expect(tester.takeException(), isNull);
   });
 
@@ -123,13 +269,13 @@ void main() {
     expect(countRetry, findsNothing);
     stale();
     await tester.pump();
-    expect(album.countCalls, 2);
+    expect(album.countCalls, 3);
     final pager = tester.widget<PageView>(pageView);
     expect(pager.childrenDelegate.estimatedChildCount, 2);
     pager.controller!.jumpToPage(1);
     await tester.pumpAndSettle();
     expect(find.textContaining('second'), findsOneWidget);
-    expect(album.countCalls, 2);
+    expect(album.countCalls, 3);
     expect(tester.takeException(), isNull);
   });
 
@@ -178,6 +324,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(favored, ['recovered']);
       expect(album.calls, 2);
+      expect(album.anchorCalls, 1);
     });
   }
 

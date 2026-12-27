@@ -50,6 +50,7 @@ class _GalleryHomeState extends State<GalleryHome>
   final _openViewEpoch = ValueNotifier<int>(0);
   final _checkingAccess = ValueNotifier<bool>(true);
   bool _paused = false;
+  int _openAlbumViews = 0;
   Set<String> _selected = {};
   Set<String> _favorites = {};
   List<AssetEntity> _assets=[];
@@ -84,6 +85,11 @@ class _GalleryHomeState extends State<GalleryHome>
       _paused = true;
       _checkingAccess.value = true;
       _accessEpoch.begin();
+      // A full-access permission enum does not certify that an album's
+      // position-based pages survived a trip outside the app. Invalidate
+      // album viewers (including delayed anchor reads); standalone media
+      // views retain the existing permission revalidation policy.
+      if (_openAlbumViews > 0) _openViewEpoch.value++;
       _visual.cancel();
       _source.invalidatePositions();
       GalleryThumbnailCache.instance.clear();
@@ -271,20 +277,32 @@ class _GalleryHomeState extends State<GalleryHome>
     if (_checkingAccess.value || !_assets.any((x) => x.id == photo.id)) return;
     final origin = _source.positionFor(photo.id);
     final epoch = _openViewEpoch.value;
-    await Navigator.push<void>(context,MaterialPageRoute(
-      builder: (context) => _guardMediaView(
-        epoch,
-        PhotoDetail(
-          asset: photo,
-          album: origin?.album,
-          initialIndex: origin?.index ?? 0,
-          isFavorite: (asset) => _favorites.contains(asset.id),
-          onFavorite: (asset) => _toggleFavorite(asset, epoch),
-          onTrashed: _onTrashed,
+    final albumScoped = origin != null;
+    if (albumScoped) _openAlbumViews++;
+    try {
+      await Navigator.push<void>(context,MaterialPageRoute(
+        builder: (context) => _guardMediaView(
+          epoch,
+          PhotoDetail(
+            asset: photo,
+            album: origin?.album,
+            initialIndex: origin?.index ?? 0,
+            isFavorite: (asset) => _favorites.contains(asset.id),
+            onFavorite: (asset) => _toggleFavorite(asset, epoch),
+            onTrashed: _onTrashed,
+            onAlbumScopeChanged: () {
+              if (mounted && epoch == _openViewEpoch.value) unawaited(_refresh());
+            },
+            isAlbumScopeCurrent: albumScoped ? () =>
+                mounted && !_paused && !_checkingAccess.value &&
+                epoch == _openViewEpoch.value : null,
+          ),
+          detail: true,
         ),
-        detail: true,
-      ),
-    ));
+      ));
+    } finally {
+      if (albumScoped) _openAlbumViews--;
+    }
   }
 
   Future<void> _search() async {
