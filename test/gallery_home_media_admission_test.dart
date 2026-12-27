@@ -46,6 +46,14 @@ class _Gallery extends LocalGallery {
   bool saveBlocked = false;
   bool commitBeforeSaveError = false;
   bool failNextFavoriteRead = false;
+  AssetPathEntity? anchorAlbum;
+
+  @override
+  AlbumPosition? positionFor(String assetId) {
+    final album = anchorAlbum;
+    return album == null ? super.positionFor(assetId) :
+        AlbumPosition(album: album, index: 0);
+  }
 
   @override
   Future<Set<String>> selected() async => {...selectedIds};
@@ -87,6 +95,40 @@ class _Gallery extends LocalGallery {
       }
     }
     stored = {...ids};
+  }
+}
+
+class _CatalogAnchorAlbum extends AssetPathEntity {
+  _CatalogAnchorAlbum(this.photos) : super(id: 'synthetic-album', name: 'Synthetic');
+  final List<AssetEntity> photos;
+
+  @override
+  Future<int> get assetCountAsync async => photos.length;
+
+  @override
+  Future<List<AssetEntity>> getAssetListRange({
+    required int start, required int end, RequestType? type,
+  }) async => photos.sublist(start, end);
+}
+
+class _DelayedAnchorAlbum extends AssetPathEntity {
+  _DelayedAnchorAlbum() : super(id: 'synthetic-album', name: 'Delayed anchor');
+  final anchor = Completer<List<AssetEntity>>();
+  final ranges = <String>[];
+  int countCalls = 0;
+
+  @override
+  Future<int> get assetCountAsync async {
+    countCalls++;
+    return 1;
+  }
+
+  @override
+  Future<List<AssetEntity>> getAssetListRange({
+    required int start, required int end, RequestType? type,
+  }) {
+    ranges.add('$start:$end');
+    return anchor.future;
   }
 }
 
@@ -196,6 +238,57 @@ void main() {
     expect(find.byType(PhotoDetail), findsNothing);
     final changed = find.text(GalleryLocale.t('mediaAccessChanged'));
     expect(changed, findsOneWidget);
+    Navigator.of(tester.element(changed)).pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [newPhoto.id]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('stale album anchor refreshes the parent catalog before reopening', (tester) async {
+    final oldPhoto = _Photo('old-anchor');
+    final newPhoto = _Photo('new-anchor');
+    final source = _Gallery([oldPhoto]);
+    await _openHome(tester, source, _BlockedIndex());
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+
+    // MediaStore changes after the canvas snapshot, without a lifecycle event.
+    // The old viewer index now belongs to a different photo.
+    source.anchorAlbum = _CatalogAnchorAlbum([newPhoto]);
+    source.photos..clear()..add(newPhoto);
+    await _openDetail(tester, canvas, oldPhoto);
+    expect(source.photoQueries, 2);
+    final changed = find.text(GalleryLocale.t('albumChanged'));
+    expect(changed, findsOneWidget);
+    expect(find.byKey(const Key('gallerydrift-album-pageview')), findsNothing);
+    Navigator.of(tester.element(changed)).pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [newPhoto.id]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('late pre-pause album anchor cannot admit pages after full-access recheck', (tester) async {
+    final oldPhoto = _Photo('old-delayed-anchor');
+    final newPhoto = _Photo('new-after-pause');
+    final album = _DelayedAnchorAlbum();
+    final source = _Gallery([oldPhoto])..anchorAlbum = album;
+    await _openHome(tester, source, _BlockedIndex());
+    final canvas = tester.widget<DriftCanvas<AssetEntity>>(_canvas);
+    await _openDetail(tester, canvas, oldPhoto);
+    expect(album.countCalls, 1);
+    expect(album.ranges, ['0:1']);
+
+    source.photos..clear()..add(newPhoto);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    // Let the pre-pause anchor finish before the next rendered frame. Its
+    // old scope lease must prevent a second count or any neighbor page.
+    album.anchor.complete([oldPhoto]);
+    await tester.pumpAndSettle();
+    expect(album.countCalls, 1);
+    expect(album.ranges, ['0:1']);
+    expect(find.byType(PhotoDetail), findsNothing);
+    expect(find.text(GalleryLocale.t('mediaAccessChanged')), findsOneWidget);
+    final changed = find.text(GalleryLocale.t('mediaAccessChanged'));
     Navigator.of(tester.element(changed)).pop();
     await tester.pumpAndSettle();
     expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [newPhoto.id]);

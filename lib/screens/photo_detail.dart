@@ -21,6 +21,8 @@ class PhotoDetail extends StatefulWidget {
     this.album,
     this.initialIndex = 0,
     this.moveToTrashForTest,
+    this.onAlbumScopeChanged,
+    this.isAlbumScopeCurrent,
   });
 
   final AssetEntity asset;
@@ -29,6 +31,8 @@ class PhotoDetail extends StatefulWidget {
   final bool Function(AssetEntity) isFavorite;
   final Future<void> Function(AssetEntity) onFavorite;
   final Future<void> Function(AssetEntity) onTrashed;
+  final VoidCallback? onAlbumScopeChanged;
+  final bool Function()? isAlbumScopeCurrent;
   // Synthetic OS-result seam for lifecycle regression tests; never set by the app.
   final Future<List<String>> Function(List<AssetEntity>)? moveToTrashForTest;
 
@@ -46,7 +50,13 @@ class _PhotoDetailState extends State<PhotoDetail> {
   bool _busy = false;
   bool _countError = false;
   bool _countLoading = false;
+  bool _albumScopeChanged = false;
   int _activationRevision = 0;
+
+  bool get _albumScopeCurrent =>
+      mounted && (widget.isAlbumScopeCurrent?.call() ?? true);
+  bool get _albumAdmitted => widget.album == null ||
+      (_knownAlbumCount != null && !_albumScopeChanged && _albumScopeCurrent);
   final Map<int, Future<AssetEntity?>> _requests = {};
 
   @override
@@ -58,8 +68,13 @@ class _PhotoDetailState extends State<PhotoDetail> {
     _controller = PageController(initialPage: _index);
     if (widget.album != null) {
       _pager = AlbumPager<AssetEntity>(
-        readRange: (start, end) =>
-            widget.album!.getAssetListRange(start: start, end: end),
+        readRange: (start, end) {
+          if (!_albumScopeCurrent) {
+            return Future<List<AssetEntity>>.error(
+                StateError('Album scope invalidated'));
+          }
+          return widget.album!.getAssetListRange(start: start, end: end);
+        },
       )..prime(_index, widget.asset);
       _loadCount();
     }
@@ -67,30 +82,72 @@ class _PhotoDetailState extends State<PhotoDetail> {
 
   Future<void> _loadCount() async {
     final album = widget.album;
-    if (!mounted || album == null || _countLoading) return;
+    if (!_albumScopeCurrent || album == null || _countLoading ||
+        _albumScopeChanged) return;
     setState(() => _countLoading = true);
     try {
       final count = await album.assetCountAsync;
-      if (!mounted) return;
-      // Never drop the opened image while an album is changing externally.
+      if (!_albumScopeCurrent) return;
+      // A stale canvas snapshot may point beyond the current album or to
+      // a different photo after insertion/reordering. Never extend the
+      // viewer's itemCount beyond the current provider count to keep a seed.
+      if (_index >= count || count <= 0) {
+        _invalidateAlbumScope();
+        return;
+      }
+      final anchor = await album.getAssetListRange(start: _index, end: _index + 1);
+      if (!_albumScopeCurrent) return;
+      if (anchor.isEmpty) {
+        // Count and anchor are asynchronous provider reads. An empty result
+        // can be transient; keep the retry affordance and do not admit pages.
+        throw StateError('Album anchor unavailable');
+      }
+      if (anchor.length != 1 || anchor.single.id != widget.asset.id) {
+        _invalidateAlbumScope();
+        return;
+      }
+      // A valid anchor alone does not prove that the original count still
+      // bounds later pages. Confirm the count after the asynchronous read;
+      // disagreement is retryable, not an atomic MediaStore snapshot.
+      final confirmedCount = await album.assetCountAsync;
+      if (!_albumScopeCurrent) return;
+      if (confirmedCount != count) throw StateError('Album count changed');
       setState(() {
-        _knownAlbumCount = math.max(0, count);
-        _count = math.max(_index + 1, _knownAlbumCount!);
+        _knownAlbumCount = confirmedCount;
+        _count = confirmedCount;
         _countError = false;
-        // Pending child placeholders before count admission must not be
+        _current = anchor.single;
+        _pager?.prime(_index, anchor.single);
+        // Pending child placeholders before anchor admission must not be
         // cached after the true exclusive MediaStore bound becomes known.
         _requests.clear();
       });
     } catch (_) {
-      if (mounted) setState(() => _countError = true);
+      if (_albumScopeCurrent) setState(() => _countError = true);
     } finally {
       if (mounted) setState(() => _countLoading = false);
     }
   }
 
+  void _invalidateAlbumScope() {
+    setState(() {
+      ++_activationRevision;
+      _albumScopeChanged = true;
+      _countError = false;
+      _knownAlbumCount = null;
+      _current = null;
+      _requests.clear();
+      _pager?.clear();
+    });
+    // The parent owns MediaStore selection/position refresh. Merely returning
+    // to the old canvas would reopen the same stale index.
+    widget.onAlbumScopeChanged?.call();
+  }
+
   Future<AssetEntity?> _assetAt(int index) {
     final pager = _pager;
     if (pager == null) return Future<AssetEntity?>.value(widget.asset);
+    if (!_albumScopeCurrent) return Future<AssetEntity?>.value(null);
     final totalCount = _knownAlbumCount;
     if (totalCount == null) {
       // PageView may eagerly construct neighboring children before count
@@ -103,7 +160,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
   }
 
   Future<void> _activate(int index, {bool retry = false}) async {
-    if (widget.album != null && _knownAlbumCount == null) return;
+    if (!_albumAdmitted) return;
     if (index == _index && !retry) return;
     final revision = ++_activationRevision;
     setState(() {
@@ -123,10 +180,10 @@ class _PhotoDetailState extends State<PhotoDetail> {
     _requests.removeWhere((key, _) => (key - index).abs() > 3);
     try {
       final asset = await _assetAt(index);
-      if (!mounted || revision != _activationRevision) return;
+      if (!_albumScopeCurrent || revision != _activationRevision) return;
       setState(() => _current = asset);
     } catch (_) {
-      if (mounted && revision == _activationRevision) {
+      if (_albumScopeCurrent && revision == _activationRevision) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(GalleryLocale.t('error'))));
       }
@@ -143,7 +200,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
 
   Future<void> _favorite() async {
     final target = _current;
-    if (target == null || _busy) return;
+    if (target == null || _busy || !_albumAdmitted) return;
     setState(() => _busy = true);
     try {
       await widget.onFavorite(target);
@@ -160,7 +217,8 @@ class _PhotoDetailState extends State<PhotoDetail> {
       (kDebugMode && widget.moveToTrashForTest != null);
 
   Future<void> _trash() async {
-    if (!mounted || !_trashAvailable || _busy || _current == null) return;
+    if (!mounted || !_trashAvailable || _busy || _current == null ||
+        !_albumAdmitted) return;
     final target = _current!;
     // Reserve the action before showing the dialog. A stale button callback
     // must not open another dialog or start a second native request.
@@ -177,7 +235,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
               child: Text(GalleryLocale.t('trash'))),
           ],
         ));
-      if (yes != true || !mounted) return;
+      if (yes != true || !mounted || !_albumAdmitted) return;
       final moveToTrash = kDebugMode ? widget.moveToTrashForTest : null;
       final onTrashed = widget.onTrashed;
       final messenger = ScaffoldMessenger.maybeOf(context);
@@ -219,6 +277,17 @@ class _PhotoDetailState extends State<PhotoDetail> {
 
   @override
   Widget build(BuildContext context) {
+    if (_albumScopeChanged) {
+      // The old index is not authoritative. Do not mount PageView, show a
+      // false position/count or offer mutations against stale membership.
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.album?.name ?? GalleryLocale.t('info'))),
+        body: Center(child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(GalleryLocale.t('albumChanged'), textAlign: TextAlign.center),
+        )),
+      );
+    }
     final active = _current;
     final title = active?.title ?? widget.album?.name ??
       GalleryLocale.t('info');
@@ -232,19 +301,19 @@ class _PhotoDetailState extends State<PhotoDetail> {
           mainAxisSize: MainAxisSize.min, children: [
             Text(albumName, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            Text('${_index + 1} / $_count · $title',
+            Text(_albumAdmitted ? '${_index + 1} / $_count · $title' : title,
               maxLines: 1, overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white60, fontSize: 11)),
           ]),
         actions: [
           IconButton(
             tooltip: GalleryLocale.t('favorites'),
-            onPressed: _busy || active == null ? null : _favorite,
+            onPressed: _busy || active == null || !_albumAdmitted ? null : _favorite,
             icon: Icon(active != null && widget.isFavorite(active)
               ? Icons.favorite : Icons.favorite_border)),
           if (_trashAvailable) IconButton(
             tooltip: GalleryLocale.t('trash'),
-            onPressed: _busy || active == null ? null : _trash,
+            onPressed: _busy || active == null || !_albumAdmitted ? null : _trash,
             icon: const Icon(Icons.delete_outline)),
         ],
       ),
