@@ -30,3 +30,13 @@ Vedi [fascicolo Android preliminare](ANDROID_RELEASE_EVIDENCE.md), con package,
 versionCode reale, certificato storico, manifest compilato e QA non eseguito.
 La dichiarazione finale resta NO-GO finché non è costruito e verificato l'AAB
 autorizzato e non sono disponibili le evidenze fisiche.
+
+## Delta source-only — ambito autorizzazione foto (27/12/2026)
+
+Riferimento esatto `main@c508fa032aee44cfef28bc81d127d79d1e8237b5`, non AAB commerciale.
+- `scripts/patch_android.py` (`e1a8910066161a785e5763a50383969970e5c7d7`) aggiunge READ_MEDIA_IMAGES, READ_MEDIA_VISUAL_USER_SELECTED e READ_EXTERNAL_STORAGE limitato a API 32. Non aggiunge permessi video, accesso generale file o localizzazione EXIF; verificare il merged manifest e SDK.
+- `lib/services/local_gallery.dart` (`8d6a6dbd430061d93e0bdf4f427105349671e8b9`) usa PhotoManager.requestPermissionExtend con RequestType.image e mediaLocation=false; può enumerare gli album disponibili al permesso prima della selezione in-app. La selezione delle cartelle limita le successive letture di foto nell'app, non equivale al solo Android Photo Picker né restringe il permesso di sistema.
+- `lib/screens/album_settings.dart` (`0153a5b8e348c74fc22bfabe1e275f2fc1c43268`), `lib/services/media_access_epoch.dart` (`a04478e0a7a518fcffcc45a07b670b7baeccb639`) e `lib/main.dart` (`ed173eee15172f43192a944c734dabba5776160a`) gestiscono cambi di accesso/permesso e invalidazione delle letture. Non dimostrano l'esito su tutti i device: provare accesso pieno, parziale, negato, revocato e modifica della selezione anche senza cambio dell'enum.
+- `lib/search/visual_index.dart` (`0fa17573932f6ad2fac15cac5ccd0ccf01e6bfdd`): labeling ML Kit esplicito, in primo piano e annullabile; crea dati temporanei e persiste etichette/revisioni nell'archivio privato. Verificare cancellazione dell'indice e backup/ripristino. Le evidenze storiche di rete/SDK in ANDROID_RELEASE_EVIDENCE.md non sono una prova corrente di assenza di raccolta.
+
+La giustificazione Play dell'accesso ricorrente alle immagini, rispetto all'accesso limitato/Photo Picker, resta da verificare sul candidato; nessuna promozione dei gate e nessuna modifica al testo privacy pubblico.
