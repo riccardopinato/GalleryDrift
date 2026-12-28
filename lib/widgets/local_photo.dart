@@ -2,12 +2,19 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/gallery_thumbnail_cache.dart';
+import '../localization.dart';
 
 /// Image bytes loaded on demand only for mounted tiles, not an eager full scan.
 class LocalPhoto extends StatefulWidget {
-  const LocalPhoto({super.key, required this.asset, this.contain = false});
+  const LocalPhoto({
+    super.key,
+    required this.asset,
+    this.contain = false,
+    this.canRetry,
+  });
   final AssetEntity asset;
   final bool contain;
+  final bool Function()? canRetry;
 
   // Decode caps bound pixel memory, independently of the compressed-byte cache.
   // Tile source thumbnails are requested at 420px; album details use a
@@ -16,13 +23,17 @@ class LocalPhoto extends StatefulWidget {
   static const int detailDecodeWidth = 1200;
 
   @visibleForTesting
-  static Widget decodedImage(Uint8List bytes, {required bool contain}) =>
+  static Widget decodedImage(Uint8List bytes, {
+    required bool contain,
+    ImageErrorWidgetBuilder? errorBuilder,
+  }) =>
       Image.memory(
         bytes,
         fit: contain ? BoxFit.contain : BoxFit.cover,
         cacheWidth: contain ? detailDecodeWidth : tileDecodeWidth,
         gaplessPlayback: false,
         filterQuality: FilterQuality.low,
+        errorBuilder: errorBuilder,
       );
 
   @override
@@ -31,11 +42,19 @@ class LocalPhoto extends StatefulWidget {
 
 class _LocalPhotoState extends State<LocalPhoto> {
   late Future<Uint8List?> _thumbnail;
+  int _loadSerial = 0;
+  ModalRoute<dynamic>? _route;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
   }
 
   @override
@@ -46,11 +65,41 @@ class _LocalPhotoState extends State<LocalPhoto> {
   }
 
   void _load() {
+    ++_loadSerial;
     _thumbnail = widget.contain
-        ? widget.asset.thumbnailDataWithSize(
-            const ThumbnailSize(1500, 1800), quality: 85)
+        ? Future<Uint8List?>.sync(() => widget.asset.thumbnailDataWithSize(
+            const ThumbnailSize(1500, 1800), quality: 85))
         : GalleryThumbnailCache.instance.thumbnail(widget.asset);
   }
+
+  bool _canRetry(int serial) => mounted && widget.contain &&
+      serial == _loadSerial &&
+      _route?.isCurrent == true &&
+      (widget.canRetry?.call() ?? true);
+
+  void _retry(int serial) {
+    // The failed frame may still have a callback after a new image or route
+    // has replaced it. Revalidate the live scope and reserve the next load.
+    if (!_canRetry(serial)) return;
+    setState(_load);
+  }
+
+  Widget _placeholder() => const ColoredBox(color: Color(0xFF24232A),
+    child: Center(child: Icon(Icons.image_outlined, color: Colors.white24)));
+
+  Widget _failed(int serial) => widget.contain
+      ? ColoredBox(
+          color: const Color(0xFF24232A),
+          child: Center(child: TextButton.icon(
+            key: const Key('gallerydrift-detail-image-retry'),
+            // Access rechecks can hide this subtree without rebuilding it.
+            // Revalidate at dispatch so a newly-current scope can retry.
+            onPressed: () => _retry(serial),
+            icon: const Icon(Icons.refresh),
+            label: Text(GalleryLocale.t('retry')),
+          )),
+        )
+      : _placeholder();
 
   @override
   Widget build(BuildContext context) {
@@ -59,19 +108,25 @@ class _LocalPhotoState extends State<LocalPhoto> {
     if (warm != null) {
       return LocalPhoto.decodedImage(warm, contain: false);
     }
+    final serial = _loadSerial;
     return FutureBuilder<Uint8List?>(
-    future: _thumbnail,
-    builder: (context, snapshot) {
-      // FutureBuilder retains old data while a recycled row loads another
-      // asset. A pending thumbnail must never borrow the previous image.
-      if (snapshot.connectionState != ConnectionState.done ||
-          !snapshot.hasData) {
-        return const ColoredBox(color: Color(0xFF24232A),
-          child: Center(child: Icon(Icons.image_outlined,
-            color: Colors.white24)));
-      }
-      return LocalPhoto.decodedImage(snapshot.data!, contain: widget.contain);
-    },
+      future: _thumbnail,
+      builder: (context, snapshot) {
+        // FutureBuilder retains old data while a recycled row loads another
+        // asset. A pending thumbnail must never borrow the previous image.
+        if (snapshot.connectionState != ConnectionState.done) {
+          return _placeholder();
+        }
+        final bytes = snapshot.data;
+        if (snapshot.hasError || bytes == null || bytes.isEmpty) {
+          return _failed(serial);
+        }
+        return LocalPhoto.decodedImage(
+          bytes,
+          contain: widget.contain,
+          errorBuilder: widget.contain ? (_, error, stackTrace) => _failed(serial) : null,
+        );
+      },
     );
   }
 }

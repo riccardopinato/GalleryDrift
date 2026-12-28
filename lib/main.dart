@@ -303,6 +303,10 @@ class _GalleryHomeState extends State<GalleryHome>
             isAlbumScopeCurrent: albumScoped ? () =>
                 mounted && !_paused && !_checkingAccess.value &&
                 epoch == _openViewEpoch.value : null,
+            isMediaRetryCurrent: () =>
+                mounted && !_paused && !_checkingAccess.value &&
+                epoch == _openViewEpoch.value &&
+                (albumScoped || _assets.any((x) => x.id == photo.id)),
           ),
           detail: true,
         ),
