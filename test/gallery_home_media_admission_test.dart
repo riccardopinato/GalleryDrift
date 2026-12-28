@@ -258,7 +258,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(GalleryLocale.t('visualLoadError')), findsOneWidget);
     expect(find.text(GalleryLocale.t('analyzePhotos')), findsNothing);
-    final clear = find.byTooltip(GalleryLocale.t('clearVisualIndex'));
+    final clear = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('clearVisualIndex'));
     expect(tester.widget<IconButton>(clear).onPressed, isNull);
 
     await tester.tap(find.widgetWithText(TextButton, GalleryLocale.t('retry')));
