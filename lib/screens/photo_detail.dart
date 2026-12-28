@@ -23,6 +23,7 @@ class PhotoDetail extends StatefulWidget {
     this.moveToTrashForTest,
     this.onAlbumScopeChanged,
     this.isAlbumScopeCurrent,
+    this.isMediaRetryCurrent,
   });
 
   final AssetEntity asset;
@@ -33,6 +34,7 @@ class PhotoDetail extends StatefulWidget {
   final Future<void> Function(AssetEntity) onTrashed;
   final VoidCallback? onAlbumScopeChanged;
   final bool Function()? isAlbumScopeCurrent;
+  final bool Function()? isMediaRetryCurrent;
   // Synthetic OS-result seam for lifecycle regression tests; never set by the app.
   final Future<List<String>> Function(List<AssetEntity>)? moveToTrashForTest;
 
@@ -348,11 +350,17 @@ class _PhotoDetailState extends State<PhotoDetail> {
               final photo = snapshot.data;
               if (snapshot.hasError || photo == null) {
                 return Center(child: TextButton(
+                  key: const Key('gallerydrift-album-photo-metadata-retry'),
                   onPressed: () => _retry(index),
                   child: Text(GalleryLocale.t('retry'))));
               }
               return Center(child: LocalPhoto(
-                key: ValueKey(photo.id), asset: photo, contain: true));
+                key: ValueKey(photo.id), asset: photo, contain: true,
+                canRetry: () => !_busy && _index == index &&
+                    _current?.id == photo.id &&
+                    !_albumScopeChanged && _albumScopeCurrent &&
+                    (widget.isMediaRetryCurrent?.call() ?? true),
+              ));
             },
           ),
         )),

@@ -8,11 +8,16 @@ import 'package:photo_manager/photo_manager.dart';
 
 class _Photo extends AssetEntity {
   _Photo(String id) : super(id: id, title: id, width: 10, height: 10, typeInt: 1);
+  final _thumbnailReads = <int>[0];
+  int get thumbnailReads => _thumbnailReads[0];
   @override
   Future<Uint8List?> thumbnailDataWithSize(ThumbnailSize size, {
     ThumbnailFormat format = ThumbnailFormat.jpeg, int quality = 100,
     PMProgressHandler? progressHandler, PMCancelToken? cancelToken, int frame = 0,
-  }) async => null;
+  }) async {
+    _thumbnailReads[0]++;
+    return null;
+  }
 }
 class _Album extends AssetPathEntity {
   _Album(this.empty, this.photos) : super(id: 'fixture', name: 'Fixture');
@@ -314,7 +319,7 @@ void main() {
       final favorite = find.byWidgetPredicate((widget) =>
           widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
       expect(tester.widget<IconButton>(favorite).onPressed, isNull);
-      final retry = find.text(GalleryLocale.t('retry'));
+      final retry = find.byKey(const Key('gallerydrift-album-photo-metadata-retry'));
       expect(retry, findsOneWidget);
       await tester.tap(retry);
       await tester.pumpAndSettle();
@@ -327,6 +332,108 @@ void main() {
       expect(album.anchorCalls, 1);
     });
   }
+
+  testWidgets('detail image retry is bound to the active album page and live scope',
+      (tester) async {
+    final photos = [_Photo('first-image'), _Photo('second-image')];
+    final album = _StrictBoundAlbum(photos);
+    album.count.complete(photos.length);
+    var scopeCurrent = true;
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos.first, album: album,
+      isFavorite: (_) => false,
+      onFavorite: (_) async {},
+      onTrashed: (_) async {},
+      isMediaRetryCurrent: () => scopeCurrent,
+    )));
+    await tester.pumpAndSettle();
+    final retry = find.byKey(const Key('gallerydrift-detail-image-retry'));
+    final visibleRetry = retry.hitTestable();
+    expect(visibleRetry, findsOneWidget);
+    final oldRetry = tester.widget<TextButton>(visibleRetry).onPressed!;
+    final pager = tester.widget<PageView>(
+      find.byKey(const Key('gallerydrift-album-pageview')),
+    );
+    pager.controller!.jumpToPage(1);
+    await tester.pumpAndSettle();
+    final readsBefore = photos.map((photo) => photo.thumbnailReads).toList();
+    oldRetry();
+    expect(photos.map((photo) => photo.thumbnailReads).toList(), readsBefore);
+
+    expect(visibleRetry, findsOneWidget);
+    final currentRetry = tester.widget<TextButton>(visibleRetry).onPressed!;
+    scopeCurrent = false;
+    currentRetry();
+    expect(photos.map((photo) => photo.thumbnailReads).toList(), readsBefore);
+    scopeCurrent = true;
+    currentRetry();
+    currentRetry();
+    await tester.pumpAndSettle();
+    expect(photos.first.thumbnailReads, readsBefore[0]);
+    expect(photos.last.thumbnailReads, readsBefore[1] + 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('detail image retry cannot read during confirmed trash reconciliation',
+      (tester) async {
+    final photos = [_Photo('trash-first'), _Photo('trash-second')];
+    final album = _StrictBoundAlbum(photos);
+    album.count.complete(photos.length);
+    final reconciliation = Completer<void>();
+    final reconciled = <String>[];
+    final requests = <List<String>>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+      builder: (context) => TextButton(
+        onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => PhotoDetail(
+            asset: photos.first, album: album,
+            isFavorite: (_) => false,
+            onFavorite: (_) async {},
+            onTrashed: (asset) {
+              reconciled.add(asset.id);
+              return reconciliation.future;
+            },
+            moveToTrashForTest: (assets) async {
+              requests.add(assets.map((asset) => asset.id).toList());
+              return [assets.single.id];
+            },
+          ),
+        )),
+        child: const Text('Open deferred trash fixture'),
+      ),
+    ))));
+    await tester.tap(find.text('Open deferred trash fixture'));
+    await tester.pumpAndSettle();
+    final retry = find.byKey(
+      const Key('gallerydrift-detail-image-retry'),
+    ).hitTestable();
+    expect(retry, findsOneWidget);
+    final staleRetry = tester.widget<TextButton>(retry).onPressed!;
+    final trash = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('trash'));
+    expect(trash, findsOneWidget);
+    expect(tester.widget<IconButton>(trash).onPressed, isNotNull);
+    await tester.tap(trash);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, GalleryLocale.t('trash')));
+    await tester.pumpAndSettle();
+    expect(requests, [[photos.first.id]]);
+    expect(reconciled, [photos.first.id]);
+    expect(reconciliation.isCompleted, isFalse);
+    expect(find.byType(PhotoDetail), findsOneWidget);
+    expect(tester.widget<IconButton>(trash).onPressed, isNull);
+    final readsBefore = photos.map((photo) => photo.thumbnailReads).toList();
+    staleRetry();
+    expect(retry, findsOneWidget);
+    tester.widget<TextButton>(retry).onPressed!();
+    await tester.pumpAndSettle();
+    expect(photos.map((photo) => photo.thumbnailReads).toList(), readsBefore);
+    reconciliation.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoDetail), findsNothing);
+    expect(find.text('Open deferred trash fixture'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('stale trash callbacks make one request and reconcile after viewer disposal',
       (tester) async {
