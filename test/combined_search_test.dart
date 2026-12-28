@@ -35,4 +35,34 @@ void main() {
     expect(PhotoSearch.normalize('Città  PARIGI'),'citta parigi');
     expect(PhotoSearch.find('',docs),isEmpty);
   });
+
+  test('combining accents preserve metadata words and label aliases', () {
+    const accented = [
+      PhotoSearchDocument(
+        id: 'a', filename: 'Sa\u0303o Paulo.jpg', album: 'Reunion',
+      ),
+      PhotoSearchDocument(
+        id: 'b', filename: 'IMG_0001.jpg', album: 'Montan\u0303a azul',
+      ),
+      PhotoSearchDocument(
+        id: 'c', filename: 'IMG_0002.jpg', album: 'Other',
+        labels: ['Mountain'],
+      ),
+      PhotoSearchDocument(
+        id: 'd', filename: 'IMG_0003.jpg', album: 'Re\u0301union',
+      ),
+    ];
+    expect(PhotoSearch.normalize('Sa\u0303o Paulo'), 'sao paulo');
+    expect(PhotoSearch.normalize('montan\u0303a'), 'montana');
+    expect(PhotoSearch.find('São Paulo', accented).single.document.id, 'a');
+    expect(PhotoSearch.find('Sa\u0303o Paulo', accented).single.document.id, 'a');
+    expect(PhotoSearch.find('montaña', accented).map((x) => x.document.id),
+        ['b', 'c']);
+    expect(PhotoSearch.find('montan\u0303a', accented).map((x) => x.document.id),
+        ['b', 'c']);
+    expect(PhotoSearch.find('Réunion', accented).map((x) => x.document.id),
+        ['a', 'd']);
+    expect(PhotoSearch.normalize('São-Paulo / 2026'), 'sao paulo 2026');
+    expect(PhotoSearch.find('montan\u0303a missing', accented), isEmpty);
+  });
 }
