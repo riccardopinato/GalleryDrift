@@ -259,8 +259,12 @@ void main() {
     // Same selected album and still authorized: its actual contents changed
     // while Android was outside the gallery. Old route snapshots are invalid.
     source.photos..clear()..add(newPhoto);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     staleAnalyze(); // a queued callback before the next rendered frame
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     staleAnalyze(); // old callback after the full-access check succeeded
