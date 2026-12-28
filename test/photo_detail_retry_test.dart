@@ -409,7 +409,9 @@ void main() {
     ).hitTestable();
     expect(retry, findsOneWidget);
     final staleRetry = tester.widget<TextButton>(retry).onPressed!;
-    final trash = find.byTooltip(GalleryLocale.t('trash'));
+    final trash = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('trash'));
+    expect(trash, findsOneWidget);
     expect(tester.widget<IconButton>(trash).onPressed, isNotNull);
     await tester.tap(trash);
     await tester.pumpAndSettle();
