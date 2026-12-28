@@ -8,10 +8,13 @@ import 'package:gallerydrift/widgets/local_photo.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 class _ControlledPhoto extends AssetEntity {
-  _ControlledPhoto(String id)
-    : super(id: id, typeInt: 1, width: 10, height: 10);
+  _ControlledPhoto(String id, {int? modifiedDateSecond})
+    : super(id: id, typeInt: 1, width: 10, height: 10,
+        modifiedDateSecond: modifiedDateSecond);
 
   final result = Completer<Uint8List?>();
+  final _reads = <int>[0];
+  int get reads => _reads[0];
 
   @override
   Future<Uint8List?> thumbnailDataWithSize(
@@ -21,12 +24,16 @@ class _ControlledPhoto extends AssetEntity {
     PMProgressHandler? progressHandler,
     PMCancelToken? cancelToken,
     int frame = 0,
-  }) => result.future;
+  }) {
+    _reads[0]++;
+    return result.future;
+  }
 }
 
 class _RetryPhoto extends AssetEntity {
-  _RetryPhoto(String id, this.responses)
-      : super(id: id, typeInt: 1, width: 10, height: 10);
+  _RetryPhoto(String id, this.responses, {int? modifiedDateSecond})
+      : super(id: id, typeInt: 1, width: 10, height: 10,
+          modifiedDateSecond: modifiedDateSecond);
 
   final List<Future<Uint8List?> Function()> responses;
   final _reads = <int>[0];
@@ -176,6 +183,172 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('same-ID detail reloads only when a known revision changes', (tester) async {
+    final originalBytes = Uint8List.fromList(png);
+    final editedBytes = Uint8List.fromList(png);
+    final pending = Completer<Uint8List?>();
+    final original = _RetryPhoto('same-id', [
+      () => Future<Uint8List?>.value(originalBytes),
+    ], modifiedDateSecond: 100);
+    final unknown = _RetryPhoto('same-id', []);
+    final zero = _RetryPhoto('same-id', [], modifiedDateSecond: 0);
+    final sameRevision = _RetryPhoto('same-id', [], modifiedDateSecond: 100);
+    final edited = _RetryPhoto('same-id', [
+      () => pending.future,
+    ], modifiedDateSecond: 101);
+    final photos = [original, unknown, zero, sameRevision, edited];
+    final selected = ValueNotifier<int>(0);
+    addTearDown(selected.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: ValueListenableBuilder<int>(
+        valueListenable: selected,
+        builder: (_, index, child) => LocalPhoto(
+          key: ValueKey(photos[index].id), asset: photos[index], contain: true,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final retainedState = tester.state(find.byType(LocalPhoto));
+    Uint8List visibleBytes() {
+      final image = tester.widget<Image>(find.byType(Image));
+      return ((image.image as ResizeImage).imageProvider as MemoryImage).bytes;
+    }
+
+    expect(visibleBytes(), same(originalBytes));
+    expect(original.reads, 1);
+    for (final index in [1, 2, 3]) {
+      selected.value = index;
+      await tester.pumpAndSettle();
+      expect(tester.state(find.byType(LocalPhoto)), same(retainedState));
+      expect(photos[index].reads, 0);
+      expect(visibleBytes(), same(originalBytes));
+    }
+
+    // Repeat the unknown gap before a changed known revision; comparing
+    // only oldWidget's immediate timestamp would miss this actual edit.
+    selected.value = 1;
+    await tester.pumpAndSettle();
+    selected.value = 2;
+    await tester.pumpAndSettle();
+    expect(unknown.reads, 0);
+    expect(zero.reads, 0);
+    selected.value = 4;
+    await tester.pump();
+    expect(tester.state(find.byType(LocalPhoto)), same(retainedState));
+    expect(edited.reads, 1);
+    expect(find.byType(Image), findsNothing,
+        reason: 'do not display stale bytes while edited image is loading');
+    pending.complete(editedBytes);
+    await tester.pumpAndSettle();
+    expect(visibleBytes(), same(editedBytes));
+    expect(edited.reads, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('late old same-ID detail response cannot replace revised image', (tester) async {
+    final oldResponse = Completer<Uint8List?>();
+    final newResponse = Completer<Uint8List?>();
+    final original = _RetryPhoto('same-id-pending', [
+      () => oldResponse.future,
+    ], modifiedDateSecond: 100);
+    final edited = _RetryPhoto('same-id-pending', [
+      () => newResponse.future,
+    ], modifiedDateSecond: 101);
+    final photos = [original, edited];
+    final selected = ValueNotifier<int>(0);
+    addTearDown(selected.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: ValueListenableBuilder<int>(
+        valueListenable: selected,
+        builder: (_, index, child) => LocalPhoto(
+          key: ValueKey(photos[index].id), asset: photos[index], contain: true,
+        ),
+      ),
+    ));
+    expect(original.reads, 1);
+    selected.value = 1;
+    await tester.pump();
+    expect(edited.reads, 1);
+    oldResponse.complete(Uint8List.fromList(png));
+    await tester.pump();
+    expect(find.byType(Image), findsNothing,
+        reason: 'late earlier revision must not become visible');
+    final editedBytes = Uint8List.fromList(png);
+    newResponse.complete(editedBytes);
+    await tester.pumpAndSettle();
+    final image = tester.widget<Image>(find.byType(Image));
+    final provider = image.image as ResizeImage;
+    expect((provider.imageProvider as MemoryImage).bytes, same(editedBytes));
+    expect(edited.reads, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('first known detail revision establishes a baseline after identity switch', (tester) async {
+    final original = _RetryPhoto('old-id', [
+      () => Future<Uint8List?>.value(png),
+    ], modifiedDateSecond: 100);
+    final unknown = _RetryPhoto('new-id', [
+      () => Future<Uint8List?>.value(png),
+    ]);
+    final firstKnown = _RetryPhoto('new-id', [], modifiedDateSecond: 500);
+    final changed = _RetryPhoto('new-id', [
+      () => Future<Uint8List?>.value(png),
+    ], modifiedDateSecond: 501);
+    final photos = [original, unknown, firstKnown, changed];
+    final selected = ValueNotifier<int>(0);
+    addTearDown(selected.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: ValueListenableBuilder<int>(
+        valueListenable: selected,
+        builder: (_, index, child) => LocalPhoto(
+          asset: photos[index], contain: true,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final retainedState = tester.state(find.byType(LocalPhoto));
+    expect(original.reads, 1);
+    selected.value = 1;
+    await tester.pumpAndSettle();
+    expect(unknown.reads, 1);
+    selected.value = 2;
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(LocalPhoto)), same(retainedState));
+    expect(firstKnown.reads, 0);
+    selected.value = 3;
+    await tester.pumpAndSettle();
+    expect(changed.reads, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('same-ID tile revision does not change canvas cache policy', (tester) async {
+    final cache = GalleryThumbnailCache.instance;
+    cache.clear();
+    addTearDown(cache.clear);
+    final original = _ControlledPhoto('tile-revision', modifiedDateSecond: 100);
+    final changed = _ControlledPhoto('tile-revision', modifiedDateSecond: 101);
+    final photos = [original, changed];
+    final selected = ValueNotifier<int>(0);
+    addTearDown(selected.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: ValueListenableBuilder<int>(
+        valueListenable: selected,
+        builder: (_, index, child) => LocalPhoto(asset: photos[index]),
+      ),
+    ));
+    expect(original.reads, 1);
+    final originalBytes = Uint8List.fromList(png);
+    original.result.complete(originalBytes);
+    await tester.pumpAndSettle();
+    selected.value = 1;
+    await tester.pumpAndSettle();
+    expect(changed.reads, 0);
+    final image = tester.widget<Image>(find.byType(Image));
+    final provider = image.image as ResizeImage;
+    expect((provider.imageProvider as MemoryImage).bytes, same(originalBytes));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('detail decoder error builder exposes the same guarded retry', (tester) async {
     final recovery = Completer<Uint8List?>();

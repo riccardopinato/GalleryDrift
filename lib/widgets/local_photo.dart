@@ -43,11 +43,13 @@ class LocalPhoto extends StatefulWidget {
 class _LocalPhotoState extends State<LocalPhoto> {
   late Future<Uint8List?> _thumbnail;
   int _loadSerial = 0;
+  int? _lastDetailRevision;
   ModalRoute<dynamic>? _route;
 
   @override
   void initState() {
     super.initState();
+    _lastDetailRevision = _knownDetailRevision();
     _load();
   }
 
@@ -60,8 +62,27 @@ class _LocalPhotoState extends State<LocalPhoto> {
   @override
   void didUpdateWidget(covariant LocalPhoto oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.asset.id != widget.asset.id ||
-        oldWidget.contain != widget.contain) _load();
+    final scopeChanged = oldWidget.asset.id != widget.asset.id ||
+        oldWidget.contain != widget.contain;
+    final revision = _knownDetailRevision();
+    if (scopeChanged) {
+      // A revision is comparable only within one detail asset identity.
+      _lastDetailRevision = revision;
+      _load();
+    } else if (revision != null) {
+      // A briefly absent/zero provider timestamp is not an edit and must
+      // not erase the last comparable revision. The first known timestamp
+      // establishes a baseline; only a later changed one reloads detail.
+      final previous = _lastDetailRevision;
+      _lastDetailRevision = revision;
+      if (previous != null && previous != revision) _load();
+    }
+  }
+
+  int? _knownDetailRevision() {
+    final revision = widget.asset.modifiedDateSecond;
+    return widget.contain && revision != null && revision > 0
+        ? revision : null;
   }
 
   void _load() {
