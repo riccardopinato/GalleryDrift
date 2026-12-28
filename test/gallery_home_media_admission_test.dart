@@ -156,6 +156,21 @@ class _BlockedIndex extends VisualIndex {
   void fail(String id) => requests[id]!.completeError(StateError('synthetic index removal failure'));
 }
 
+class _UnavailableStartupIndex extends _BlockedIndex {
+  int preloadCalls = 0;
+  bool _unavailable = false;
+
+  @override
+  bool get loadUnavailable => _unavailable;
+
+  @override
+  Future<void> preload() async {
+    preloadCalls++;
+    _unavailable = preloadCalls == 1;
+    notifyListeners();
+  }
+}
+
 Finder get _canvas => find.byType(DriftCanvas<AssetEntity>);
 
 Future<void> _openHome(WidgetTester tester, _Gallery source, _BlockedIndex index) async {
@@ -227,6 +242,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [photo.id]);
     expect(source.photoQueries, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('unavailable visual index offers load retry without media analysis',
+      (tester) async {
+    final source = _Gallery([_Photo('local-photo')]);
+    final index = _UnavailableStartupIndex();
+    await _openHome(tester, source, index);
+    expect(index.preloadCalls, 1);
+
+    await tester.tap(find.ancestor(
+      of: find.text(GalleryLocale.t('search')),
+      matching: find.byWidgetPredicate((w) => w is OutlinedButton)));
+    await tester.pumpAndSettle();
+    expect(find.text(GalleryLocale.t('visualLoadError')), findsOneWidget);
+    expect(find.text(GalleryLocale.t('analyzePhotos')), findsNothing);
+    final clear = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('clearVisualIndex'));
+    expect(tester.widget<IconButton>(clear).onPressed, isNull);
+
+    await tester.tap(find.widgetWithText(TextButton, GalleryLocale.t('retry')));
+    await tester.pumpAndSettle();
+    expect(index.preloadCalls, 2);
+    expect(index.indexRequests, isEmpty);
+    expect(find.text(GalleryLocale.t('visualLoadError')), findsNothing);
+    expect(find.text(GalleryLocale.t('analyzePhotos')), findsOneWidget);
+    expect(tester.widget<IconButton>(clear).onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

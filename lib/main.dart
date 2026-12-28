@@ -71,7 +71,7 @@ class _GalleryHomeState extends State<GalleryHome>
     _source = widget.source ?? LocalGallery();
     _visual = widget.visualIndex ?? VisualIndex();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_visual.load());
+    unawaited(_visual.preload());
     unawaited(_refresh());
   }
 
@@ -446,12 +446,21 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
                   ? '${GalleryLocale.t('indexing')}: ${indexer.progress} / ${indexer.total}'
                   : '${GalleryLocale.t('indexed')}: ${assets.where((photo) => indexer.isIndexed(photo)).length} / ${assets.length}',
                   style: const TextStyle(fontSize: 11, color: Colors.white60)),
-                if (!indexer.isRunning && indexer.errors > 0)
+                if (indexer.loadUnavailable)
+                  Text(GalleryLocale.t('visualLoadError'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.error))
+                else if (!indexer.isRunning && indexer.errors > 0)
                   Text(GalleryLocale.t('error'),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.error)),
               ])),
-            if (indexer.isRunning) TextButton.icon(
+            if (indexer.loadUnavailable) TextButton.icon(
+              onPressed: () {
+                if (isCurrent()) unawaited(indexer.preload());
+              }, icon: const Icon(Icons.refresh),
+              label: Text(GalleryLocale.t('retry')))
+            else if (indexer.isRunning) TextButton.icon(
               onPressed: () { if (isCurrent()) indexer.cancel(); }, icon: const Icon(Icons.stop),
               label: Text(GalleryLocale.t('stop')))
             else TextButton.icon(
@@ -461,7 +470,7 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
               icon: const Icon(Icons.auto_awesome_outlined),
               label: Text(GalleryLocale.t('analyzePhotos'))),
             IconButton(tooltip: GalleryLocale.t('clearVisualIndex'),
-              onPressed: indexer.isRunning ? null : () {
+              onPressed: indexer.isRunning || indexer.loadUnavailable ? null : () {
                 if (isCurrent()) unawaited(indexer.clear());
               },
               icon: const Icon(Icons.delete_sweep_outlined)),
