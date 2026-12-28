@@ -29,7 +29,8 @@ class _RetryPhoto extends AssetEntity {
       : super(id: id, typeInt: 1, width: 10, height: 10);
 
   final List<Future<Uint8List?> Function()> responses;
-  int reads = 0;
+  final _reads = <int>[0];
+  int get reads => _reads[0];
 
   @override
   Future<Uint8List?> thumbnailDataWithSize(
@@ -43,7 +44,7 @@ class _RetryPhoto extends AssetEntity {
     expect(size.width, 1500);
     expect(size.height, 1800);
     expect(quality, 85);
-    return responses[reads++]();
+    return responses[_reads[0]++]();
   }
 }
 

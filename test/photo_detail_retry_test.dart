@@ -8,13 +8,14 @@ import 'package:photo_manager/photo_manager.dart';
 
 class _Photo extends AssetEntity {
   _Photo(String id) : super(id: id, title: id, width: 10, height: 10, typeInt: 1);
-  int thumbnailReads = 0;
+  final _thumbnailReads = <int>[0];
+  int get thumbnailReads => _thumbnailReads[0];
   @override
   Future<Uint8List?> thumbnailDataWithSize(ThumbnailSize size, {
     ThumbnailFormat format = ThumbnailFormat.jpeg, int quality = 100,
     PMProgressHandler? progressHandler, PMCancelToken? cancelToken, int frame = 0,
   }) async {
-    thumbnailReads++;
+    _thumbnailReads[0]++;
     return null;
   }
 }
