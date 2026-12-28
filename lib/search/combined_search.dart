@@ -69,6 +69,10 @@ abstract final class PhotoSearch {
     for (var i = 0; i < from.length; i++) {
       text = text.replaceAll(from[i], to[i]);
     }
+    // A filename, album name or query can use precomposed accents or
+    // Unicode combining marks (for example São and Sa\u0303o). Remove
+    // combining marks before punctuation folding so one word stays one word.
+    text = text.replaceAll(RegExp(r'[\u0300-\u036f]'), '');
     return text.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
   }
 
