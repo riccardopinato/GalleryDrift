@@ -135,6 +135,12 @@ class _DelayedAnchorAlbum extends AssetPathEntity {
 
 class _BlockedIndex extends VisualIndex {
   final requests = <String, Completer<void>>{};
+  final indexRequests = <List<String>>[];
+
+  @override
+  Future<void> index(List<AssetEntity> selectedPhotos) async {
+    indexRequests.add(selectedPhotos.map((p) => p.id).toList());
+  }
 
   @override
   Future<void> load() async {}
@@ -221,6 +227,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [photo.id]);
     expect(source.photoQueries, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('full-access resume invalidates old search results and stale index callbacks',
+      (tester) async {
+    final oldPhoto = _Photo('obsolete-photo');
+    final newPhoto = _Photo('replacement-photo');
+    final source = _Gallery([oldPhoto]);
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+
+    Future<void> openSearch(String query) async {
+      await tester.tap(find.ancestor(
+        of: find.text(GalleryLocale.t('search')),
+        matching: find.byWidgetPredicate((w) => w is OutlinedButton)));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pumpAndSettle();
+    }
+
+    await openSearch('obsolete');
+    expect(find.text(oldPhoto.id), findsOneWidget);
+    final analyze = find.ancestor(
+      of: find.text(GalleryLocale.t('analyzePhotos')),
+      matching: find.byWidgetPredicate((w) => w is TextButton));
+    final staleAnalyze = tester.widget<TextButton>(analyze).onPressed!;
+    staleAnalyze();
+    expect(index.indexRequests, [[oldPhoto.id]]);
+
+    // Same selected album and still authorized: its actual contents changed
+    // while Android was outside the gallery. Old route snapshots are invalid.
+    source.photos..clear()..add(newPhoto);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    staleAnalyze(); // a queued callback before the next rendered frame
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    staleAnalyze(); // old callback after the full-access check succeeded
+    expect(index.indexRequests, [[oldPhoto.id]]);
+    expect(find.text(oldPhoto.id), findsNothing);
+    expect(analyze, findsNothing);
+    final changed = find.text(GalleryLocale.t('mediaAccessChanged'));
+    expect(changed, findsOneWidget);
+
+    Navigator.of(tester.element(changed)).pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [newPhoto.id]);
+    await openSearch('replacement');
+    expect(find.text(newPhoto.id), findsOneWidget);
+    await tester.tap(analyze);
+    expect(index.indexRequests, [[oldPhoto.id], [newPhoto.id]]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

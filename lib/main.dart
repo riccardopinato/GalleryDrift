@@ -48,6 +48,9 @@ class _GalleryHomeState extends State<GalleryHome>
   late final VisualIndex _visual;
   final _accessEpoch = MediaAccessEpoch();
   final _openViewEpoch = ValueNotifier<int>(0);
+  // Search captures a catalog snapshot, not an individual media identity.
+  // Even full-to-full access does not prove that snapshot is still current.
+  final _searchViewEpoch = ValueNotifier<int>(0);
   final _checkingAccess = ValueNotifier<bool>(true);
   bool _paused = false;
   int _openAlbumViews = 0;
@@ -75,6 +78,7 @@ class _GalleryHomeState extends State<GalleryHome>
   @override void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _openViewEpoch.dispose();
+    _searchViewEpoch.dispose();
     _checkingAccess.dispose();
     _visual.dispose();
     super.dispose();
@@ -90,6 +94,7 @@ class _GalleryHomeState extends State<GalleryHome>
       // album viewers (including delayed anchor reads); standalone media
       // views retain the existing permission revalidation policy.
       if (_openAlbumViews > 0) _openViewEpoch.value++;
+      _searchViewEpoch.value++;
       _visual.cancel();
       _source.invalidatePositions();
       GalleryThumbnailCache.instance.clear();
@@ -102,6 +107,8 @@ class _GalleryHomeState extends State<GalleryHome>
   Future<void> _refresh({bool selectionChanged = false}) async {
     if (_paused) return;
     final revision = _accessEpoch.begin();
+    _searchViewEpoch.value++;
+    _visual.cancel();
     _trashedSinceRefresh
       ..clear()
       ..addAll(_trashPersistencePending);
@@ -111,7 +118,6 @@ class _GalleryHomeState extends State<GalleryHome>
     _source.invalidatePositions();
     if (selectionChanged) {
       _openViewEpoch.value++;
-      _visual.cancel();
     }
     try {
       final selected=await _source.selected();
@@ -119,7 +125,6 @@ class _GalleryHomeState extends State<GalleryHome>
       if (!selectionChanged &&
           (selected.length != _selected.length || !selected.containsAll(_selected))) {
         _openViewEpoch.value++;
-        _visual.cancel();
       }
       await _favoritesTail;
       final favoritesRevision = _favoritesRevision;
@@ -160,9 +165,10 @@ class _GalleryHomeState extends State<GalleryHome>
     unawaited(_refresh());
   }
 
-  Widget _guardMediaView(int epoch, Widget child, {bool detail = false}) =>
+  Widget _guardMediaView(int epoch, Widget child,
+      {bool detail = false, ValueNotifier<int>? scope}) =>
       ValueListenableBuilder<int>(
-        valueListenable: _openViewEpoch,
+        valueListenable: scope ?? _openViewEpoch,
         builder: (context, current, _) {
           if (current != epoch) {
             final message = Center(
@@ -238,6 +244,7 @@ class _GalleryHomeState extends State<GalleryHome>
   Future<void> _onTrashed(AssetEntity photo) async {
     if (!_trashPersistencePending.add(photo.id)) return;
     _trashedSinceRefresh.add(photo.id);
+    if (mounted) _searchViewEpoch.value++;
     _source.applyTrashed(photo.id);
     // Remove the asset synchronously before evicting and awaiting storage.
     // The canvas can still have a scheduled warmup from its old item list.
@@ -306,14 +313,22 @@ class _GalleryHomeState extends State<GalleryHome>
   }
 
   Future<void> _search() async {
-    if (_checkingAccess.value) return;
-    final epoch = _openViewEpoch.value;
-    final selected=await showSearch<AssetEntity?>(
-      context:context,delegate:_LocalSearch(
-        _assets, _source.albumNameFor, _visual,
-        (child) => _guardMediaView(epoch, child)));
-    if(selected!=null && mounted && epoch == _openViewEpoch.value) {
-      unawaited(_openPhoto(selected));
+    if (_paused || _checkingAccess.value) return;
+    final epoch = _searchViewEpoch.value;
+    var active = true;
+    bool isCurrent() => active && mounted && !_paused && !_checkingAccess.value &&
+        epoch == _searchViewEpoch.value;
+    try {
+      final selected=await showSearch<AssetEntity?>(
+        context:context,delegate:_LocalSearch(
+          _assets, _source.albumNameFor, _visual,
+          (child) => _guardMediaView(epoch, child, scope: _searchViewEpoch),
+          isCurrent));
+      if(selected!=null && isCurrent()) {
+        unawaited(_openPhoto(selected));
+      }
+    } finally {
+      active = false;
     }
   }
 
@@ -386,12 +401,14 @@ class _GalleryHomeState extends State<GalleryHome>
 }
 
 class _LocalSearch extends SearchDelegate<AssetEntity?> {
-  _LocalSearch(this.assets, this.albumName, this.indexer, this.guard);
+  _LocalSearch(this.assets, this.albumName, this.indexer, this.guard,
+      this.isCurrent);
 
   final List<AssetEntity> assets;
   final String Function(String) albumName;
   final VisualIndex indexer;
   final Widget Function(Widget) guard;
+  final bool Function() isCurrent;
 
   @override List<Widget> buildActions(BuildContext context) => [
     IconButton(onPressed: () => query='', icon: const Icon(Icons.close)),
@@ -431,14 +448,18 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
                       color: Theme.of(context).colorScheme.error)),
               ])),
             if (indexer.isRunning) TextButton.icon(
-              onPressed: indexer.cancel, icon: const Icon(Icons.stop),
+              onPressed: () { if (isCurrent()) indexer.cancel(); }, icon: const Icon(Icons.stop),
               label: Text(GalleryLocale.t('stop')))
             else TextButton.icon(
-              onPressed: () => indexer.index(assets),
+              onPressed: () {
+                if (isCurrent()) unawaited(indexer.index(assets));
+              },
               icon: const Icon(Icons.auto_awesome_outlined),
               label: Text(GalleryLocale.t('analyzePhotos'))),
             IconButton(tooltip: GalleryLocale.t('clearVisualIndex'),
-              onPressed: indexer.isRunning ? null : indexer.clear,
+              onPressed: indexer.isRunning ? null : () {
+                if (isCurrent()) unawaited(indexer.clear());
+              },
               icon: const Icon(Icons.delete_sweep_outlined)),
           ])),
         if (indexer.isRunning && indexer.total > 0) LinearProgressIndicator(
@@ -465,7 +486,7 @@ class _LocalSearch extends SearchDelegate<AssetEntity?> {
                   GalleryLocale.t('visualMatch'),
               ].join(' · '), maxLines: 2,
                 overflow: TextOverflow.ellipsis),
-              onTap: () => close(context,photo),
+              onTap: () { if (isCurrent()) close(context,photo); },
             );
           })),
       ]);
