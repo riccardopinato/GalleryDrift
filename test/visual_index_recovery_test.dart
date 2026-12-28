@@ -18,6 +18,7 @@ void main() {
   late bool failTemp;
   late bool failClose;
   late bool failPersist;
+  late bool failSupportLookup;
   Completer<void>? replaceEntered;
   Completer<void>? replaceRelease;
   late bool failRename;
@@ -54,7 +55,7 @@ void main() {
   setUp(() async {
     sandbox = await Directory.systemTemp.createTemp('gallery-visual-index-');
     cacheFile = File('${sandbox.path}/gallerydrift_visual_index_v1.json');
-    failTemp = failClose = failPersist = false;
+    failTemp = failClose = failPersist = failSupportLookup = false;
     opens = closes = 0;
     replaceEntered = replaceRelease = null;
     failRename = false;
@@ -65,6 +66,7 @@ void main() {
           if (failTemp) throw PlatformException(code: 'SYNTHETIC_TEMP');
           return sandbox.path;
         case 'getApplicationSupportDirectory':
+          if (failSupportLookup) throw PlatformException(code: 'SYNTHETIC_SUPPORT');
           return failPersist ? '${sandbox.path}/absent' : sandbox.path;
         default:
           throw StateError('Unexpected path lookup: ${call.method}');
@@ -85,6 +87,56 @@ void main() {
     messenger.setMockMethodCallHandler(paths, null);
     messenger.setMockMethodCallHandler(ml, null);
     await sandbox.delete(recursive: true);
+  });
+
+  test('startup preload failure preserves durable index and permits retry', () async {
+    await seedIndex();
+    final original = await cacheFile.readAsString();
+    index.dispose();
+    index = createIndex();
+    failSupportLookup = true;
+    await index.preload();
+    expect(index.loadUnavailable, isTrue);
+    expect(await cacheFile.readAsString(), original);
+
+    await index.index(const []);
+    expect(index.isRunning, isFalse);
+    expect(opens, 0);
+    await expectLater(index.forget('a'), throwsA(isA<PlatformException>()));
+    await index.clear();
+    expect(await cacheFile.readAsString(), original);
+
+    failSupportLookup = false;
+    await index.preload();
+    expect(index.loadUnavailable, isFalse);
+    await index.forget('a');
+    expect(persistedAssets().keys, ['b']);
+    expect(opens, 0);
+  });
+
+  test('non-file entry is not mistaken for an absent visual index', () async {
+    index.dispose();
+    final blocked = await Directory(cacheFile.path).create();
+    index = createIndex();
+    await index.preload();
+    expect(index.loadUnavailable, isTrue);
+    await index.index(const []);
+    expect(opens, 0);
+    expect(await blocked.exists(), isTrue);
+    await blocked.delete();
+    await index.preload();
+    expect(index.loadUnavailable, isFalse);
+  });
+
+  test('corrupt derived JSON remains recoverable after a successful read', () async {
+    index.dispose();
+    await cacheFile.writeAsString('{invalid-json');
+    index = createIndex();
+    await index.preload();
+    expect(index.loadUnavailable, isFalse);
+    await index.index(const []);
+    expect(persistedAssets(), isEmpty);
+    expect(opens, 1);
   });
 
   test('a temp provider error returns search controls and permits retry',

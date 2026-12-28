@@ -31,6 +31,7 @@ class VisualIndex extends ChangeNotifier {
   static const modelVersion = 'mlkit-base-v1';
   final Map<String, _Record> _entries = {};
   bool _loaded = false;
+  bool _loadUnavailable = false;
   bool _running = false;
   bool _cancel = false;
   bool _disposed = false;
@@ -40,6 +41,7 @@ class VisualIndex extends ChangeNotifier {
   int errors = 0;
 
   bool get isRunning => _running;
+  bool get loadUnavailable => _loadUnavailable;
   bool isIndexed(AssetEntity asset) =>
       _entries[asset.id]?.revision == asset.modifiedDateTime.millisecondsSinceEpoch;
 
@@ -57,34 +59,67 @@ class VisualIndex extends ChangeNotifier {
     return File('${root.path}/gallerydrift_visual_index_v1.json');
   }
 
+  /// Optional startup/search preload. Strict [load] still propagates storage
+  /// failures to mutation callers, which must not overwrite an unread index.
+  Future<void> preload() async {
+    try {
+      await load();
+    } catch (_) {
+      // load() has published the retryable unavailable state.
+    }
+  }
+
   Future<void> load() => _withStorage(() async {
     if (_loaded) return;
     final epoch = _storageEpoch;
-    final f = await _file();
-    if (epoch != _storageEpoch) return;
-    if (!await f.exists()) { _loaded = true; return; }
     try {
-      final json = jsonDecode(await f.readAsString());
+      final f = await _file();
       if (epoch != _storageEpoch) return;
-      if (json is! Map || json['model'] != modelVersion ||
-          json['assets'] is! Map) {
-        _loaded = true; return;
+      final exists = await f.exists();
+      if (epoch != _storageEpoch) return;
+      if (!exists) {
+        // File.exists alone is not proof of absence. Confirm that the
+        // app-private directory is readable and contains no such entry.
+        final fileName = f.uri.pathSegments.last;
+        final present = await f.parent.list(followLinks: false).any(
+          (entry) => entry.uri.pathSegments
+              .where((segment) => segment.isNotEmpty).last == fileName);
+        if (epoch != _storageEpoch) return;
+        if (present) throw FileSystemException(
+          'Visual index unavailable', f.path);
+      } else {
+        // Actual I/O failure is different from corrupt derived JSON.
+        final bytes = await f.readAsBytes();
+        if (epoch != _storageEpoch) return;
+        try {
+          final json = jsonDecode(utf8.decode(bytes));
+          if (json is Map && json['model'] == modelVersion &&
+              json['assets'] is Map) {
+            for (final row in (json['assets'] as Map).entries) {
+              final value = row.value;
+              if (row.key is! String || value is! Map ||
+                  value['revision'] is! int || value['labels'] is! List) continue;
+              _entries[row.key as String] = _Record(
+                value['revision'] as int,
+                (value['labels'] as List).whereType<String>().toList());
+            }
+          }
+        } on FormatException {
+          // Corrupt derived cache is ignored; users can re-index safely.
+          _entries.clear();
+        }
       }
-      for (final row in (json['assets'] as Map).entries) {
-        final value = row.value;
-        if (row.key is! String || value is! Map ||
-            value['revision'] is! int || value['labels'] is! List) continue;
-        _entries[row.key as String] = _Record(
-          value['revision'] as int,
-          (value['labels'] as List).whereType<String>().toList());
-      }
+      if (epoch != _storageEpoch) return;
+      _loaded = true;
+      _loadUnavailable = false;
+      _emit();
     } catch (_) {
-      // Corrupt derived cache is ignored; users can re-index safely.
-      if (epoch == _storageEpoch) _entries.clear();
+      if (epoch == _storageEpoch) {
+        _loadUnavailable = true;
+        _emit();
+      }
+      rethrow;
     }
-    if (epoch != _storageEpoch) return;
-    _loaded = true;
-    _emit();
   });
 
   Future<void> _persist(int epoch) => _withStorage(() async {
@@ -209,6 +244,16 @@ class VisualIndex extends ChangeNotifier {
   }
 
   Future<void> clear() async {
+    // Do not turn an unconfirmed read into an implicit empty index.
+    if (_loadUnavailable) return;
+    if (!_loaded) {
+      try {
+        await load();
+      } catch (_) {
+        return;
+      }
+      if (!_loaded || _loadUnavailable) return;
+    }
     cancel();
     _storageEpoch++;
     _pendingMutations++;
