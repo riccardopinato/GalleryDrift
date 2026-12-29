@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gallerydrift/search/visual_index.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +48,24 @@ void main() {
     }));
     index = createIndex();
     await index.load();
+  }
+
+  Future<AssetEntity> seedSinglePhoto() async {
+    index.dispose();
+    final photo = AssetEntity(id: 'a', title: 'fixture', width: 10,
+        height: 10, typeInt: 1, modifiedDateSecond: 100);
+    await cacheFile.writeAsString(jsonEncode({
+      'model': VisualIndex.modelVersion,
+      'assets': {
+        photo.id: {
+          'revision': photo.modifiedDateTime.millisecondsSinceEpoch,
+          'labels': ['fixture'],
+        },
+      },
+    }));
+    index = createIndex();
+    await index.load();
+    return photo;
   }
 
   Map<String, dynamic> persistedAssets() =>
@@ -192,6 +211,77 @@ void main() {
     expect(index.errors, 0);
     expect(closes, 3);
   });
+  test('failed clear retains indexed state until a durable retry succeeds', () async {
+    final photo = await seedSinglePhoto();
+    final original = await cacheFile.readAsString();
+    expect(index.isIndexed(photo), isTrue);
+    expect(index.labelsFor(photo), ['fixture']);
+
+    failSupportLookup = true;
+    await index.clear();
+    expect(index.errors, 1);
+    expect(index.isIndexed(photo), isTrue);
+    expect(index.labelsFor(photo), ['fixture']);
+    expect(await cacheFile.readAsString(), original);
+
+    failSupportLookup = false;
+    await index.clear();
+    expect(index.isIndexed(photo), isFalse);
+    expect(index.labelsFor(photo), isEmpty);
+    expect(await cacheFile.exists(), isFalse);
+    index.dispose();
+    index = createIndex();
+    await index.load();
+    expect(index.labelsFor(photo), isEmpty);
+  });
+
+  test('clear does not report absence for a non-file index entry', () async {
+    final photo = await seedSinglePhoto();
+    await cacheFile.delete();
+    final blocker = await Directory(cacheFile.path).create();
+    final unrelated = await File('${sandbox.path}/unrelated.txt')
+        .writeAsString('keep');
+
+    await index.clear();
+    expect(index.errors, 1);
+    expect(index.isIndexed(photo), isTrue);
+    expect(await blocker.exists(), isTrue);
+    expect(await unrelated.readAsString(), 'keep');
+
+    await blocker.delete();
+    await index.clear();
+    expect(index.isIndexed(photo), isFalse);
+    expect(await unrelated.readAsString(), 'keep');
+  });
+
+  test('partial clear fences index and forget until explicit retry', () async {
+    final photo = await seedSinglePhoto();
+    final stagingBlocker = await Directory('${cacheFile.path}.tmp').create();
+
+    await index.clear();
+    expect(index.errors, 1);
+    expect(index.isIndexed(photo), isTrue);
+    expect(await cacheFile.exists(), isFalse); // Main gone, staging remains.
+    expect(await stagingBlocker.exists(), isTrue);
+
+    await stagingBlocker.delete();
+    final previousOpens = opens;
+    await expectLater(index.forget(photo.id), throwsStateError);
+    await index.index(const []);
+    expect(opens, previousOpens);
+    expect(index.isRunning, isFalse);
+    expect(await cacheFile.exists(), isFalse);
+    expect(index.isIndexed(photo), isTrue); // Retained, not persisted again.
+
+    await index.clear();
+    expect(index.isIndexed(photo), isFalse);
+    expect(await cacheFile.exists(), isFalse);
+    // Normal operations are allowed again only after confirmed Clear.
+    await index.index(const []);
+    expect(opens, previousOpens + 1);
+    expect(persistedAssets(), isEmpty);
+  });
+
   test('clear waits out staged forget and no old labels survive', () async {
     await seedIndex();
     final entered = replaceEntered = Completer<void>();
