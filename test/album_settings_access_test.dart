@@ -124,7 +124,21 @@ void main() {
       expect(rationale, findsOneWidget);
       expect(grant, findsOneWidget);
       expect(tester.getBottomLeft(rationale).dy, lessThan(tester.getTopLeft(grant).dy));
+      expect(cancel, findsOneWidget);
+      expect(apply, findsOneWidget);
+      expect(gallery.permissionRequests, 0);
+      expect(tester.takeException(), isNull);
+      // The large-text sheet may initially clip its long header. Verify the
+      // complete disclosure can be reached in the existing scrollable before
+      // moving down to the grant action, without requesting permission.
+      await tester.scrollUntilVisible(rationale, 90, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      final rationaleRect = tester.getRect(rationale);
+      final viewportRect = tester.getRect(scrollable);
+      expect(rationaleRect.top, greaterThanOrEqualTo(viewportRect.top - 1));
+      expect(rationaleRect.bottom, lessThanOrEqualTo(viewportRect.bottom + 1));
       expect(rationale.hitTestable(), findsOneWidget);
+      expect(tester.getBottomLeft(rationale).dy, lessThan(tester.getTopLeft(grant).dy));
       expect(cancel, findsOneWidget);
       expect(apply, findsOneWidget);
       expect(gallery.permissionRequests, 0);
