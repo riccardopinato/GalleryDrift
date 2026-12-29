@@ -122,8 +122,12 @@ void main() {
       final apply = find.text(GalleryLocale.t('apply')).hitTestable();
       expect(scrollable, findsOneWidget);
       expect(rationale, findsOneWidget);
-      expect(grant, findsOneWidget);
-      expect(tester.getBottomLeft(rationale).dy, lessThan(tester.getTopLeft(grant).dy));
+      // A later lazy sliver need not have mounted on this first frame.
+      if (grant.evaluate().isNotEmpty) {
+        expect(grant, findsOneWidget);
+        expect(tester.getBottomLeft(rationale).dy,
+            lessThan(tester.getTopLeft(grant).dy));
+      }
       expect(cancel, findsOneWidget);
       expect(apply, findsOneWidget);
       expect(gallery.permissionRequests, 0);
@@ -151,13 +155,26 @@ void main() {
       expect(rationaleRect.top, greaterThanOrEqualTo(viewportRect.top - 1));
       expect(rationaleRect.bottom, lessThanOrEqualTo(viewportRect.bottom + 1));
       expect(rationale.hitTestable(), findsOneWidget);
-      expect(tester.getBottomLeft(rationale).dy, lessThan(tester.getTopLeft(grant).dy));
+      final disclosureOffset = position.pixels;
+      final grantMounted = grant.evaluate().isNotEmpty;
+      if (grantMounted) {
+        expect(grant, findsOneWidget);
+        expect(tester.getBottomLeft(rationale).dy,
+            lessThan(tester.getTopLeft(grant).dy));
+      }
       expect(cancel, findsOneWidget);
       expect(apply, findsOneWidget);
       expect(gallery.permissionRequests, 0);
       expect(tester.takeException(), isNull);
+      // If the grant sliver is still outside the lazy viewport, reach it by
+      // moving down, never by assuming its RenderBox was already attached.
       await tester.scrollUntilVisible(grant, 90, scrollable: scrollable);
       await tester.pumpAndSettle();
+      expect(position.pixels, greaterThanOrEqualTo(disclosureOffset - 1));
+      if (!grantMounted) {
+        expect(position.pixels, greaterThan(disclosureOffset),
+            reason: 'A previously unmounted grant follows the disclosure.');
+      }
       expect(grant.hitTestable(), findsOneWidget);
       expect(cancel, findsOneWidget);
       expect(apply, findsOneWidget);
