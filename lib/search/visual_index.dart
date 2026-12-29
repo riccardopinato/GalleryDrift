@@ -21,6 +21,10 @@ class VisualIndex extends ChangeNotifier {
   Future<void> _storageTail = Future<void>.value();
   int _storageEpoch = 0;
   int _pendingMutations = 0;
+  // A partial Clear may already have removed the primary file. Until its
+  // retry confirms both owned paths absent, never recreate that file from
+  // the retained last-known labels.
+  bool _clearUncertain = false;
 
   Future<T> _withStorage<T>(Future<T> Function() action) {
     final result = _storageTail.then((_) => action());
@@ -124,6 +128,7 @@ class VisualIndex extends ChangeNotifier {
 
   Future<void> _persist(int epoch) => _withStorage(() async {
     if (epoch != _storageEpoch) return;
+    if (_clearUncertain) throw StateError('Visual index clear must be retried');
     final file = await _file();
     if (epoch != _storageEpoch) return;
     // The single app-owned VisualIndex serializes all staging, replacement
@@ -146,7 +151,7 @@ class VisualIndex extends ChangeNotifier {
   });
 
   Future<void> index(List<AssetEntity> selectedPhotos) async {
-    if (_running || _disposed || _pendingMutations != 0) return;
+    if (_running || _disposed || _pendingMutations != 0 || _clearUncertain) return;
     final revision = _requestEpoch;
     final epoch = _storageEpoch;
     try {
@@ -156,7 +161,7 @@ class VisualIndex extends ChangeNotifier {
       _emit();
       return;
     }
-    if (_running || _disposed || _pendingMutations != 0 ||
+    if (_running || _disposed || _pendingMutations != 0 || _clearUncertain ||
         revision != _requestEpoch || epoch != _storageEpoch) return;
     _running = true; _cancel = false; errors = 0; progress = 0;
     // Only the currently selected album bootstrap is indexed. The gallery
@@ -255,9 +260,12 @@ class VisualIndex extends ChangeNotifier {
       if (!_loaded || _loadUnavailable) return;
     }
     cancel();
-    _storageEpoch++;
+    final clearEpoch = ++_storageEpoch;
+    _clearUncertain = true;
     _pendingMutations++;
-    _entries.clear();
+    // Freeze incoming index work immediately, but retain the last known
+    // labels until persistent deletion is acknowledged. A failed Clear
+    // must not show zero indexed photos while the old file can reappear.
     _loaded = true; // An already-started load cannot restore cleared labels.
     _emit();
     try {
@@ -269,6 +277,17 @@ class VisualIndex extends ChangeNotifier {
         } finally {
           if (await f.exists()) await f.delete();
         }
+        // File.exists() is not proof of absence after an I/O failure or
+        // a non-file entry. Confirm the owned paths are absent without
+        // deleting any other entry from the app-private directory.
+        final names = {f.uri.pathSegments.last, staging.uri.pathSegments.last};
+        final remains = await f.parent.list(followLinks: false).any(
+          (entry) => names.contains(entry.uri.pathSegments
+              .where((segment) => segment.isNotEmpty).last));
+        if (remains) throw FileSystemException('Visual index deletion unconfirmed', f.path);
+        _entries.clear();
+        // An overlapping newer Clear owns the fence until its own result.
+        if (clearEpoch == _storageEpoch) _clearUncertain = false;
       });
     } catch (_) {
       errors++;
@@ -279,6 +298,11 @@ class VisualIndex extends ChangeNotifier {
   }
 
   Future<void> forget(String id) async {
+    if (_clearUncertain) {
+      // The confirmed trash workflow must not report metadata removal as
+      // complete or persist old labels after an uncertain partial deletion.
+      throw StateError('Visual index clear must be retried');
+    }
     // A result from an in-progress ML pass must not reinsert a trashed photo.
     cancel();
     final epoch = _storageEpoch;
