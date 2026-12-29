@@ -131,10 +131,23 @@ void main() {
       // The large-text sheet may initially clip its long header. Verify the
       // complete disclosure can be reached in the existing scrollable before
       // moving down to the grant action, without requesting permission.
-      await tester.scrollUntilVisible(rationale, 90, scrollable: scrollable);
+      // Use this scroll position explicitly: a cached header widget can be
+      // found by scrollUntilVisible even while only part of it is visible.
+      final viewport = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Viewport),
+      );
+      expect(viewport, findsOneWidget);
+      final position = tester.state<ScrollableState>(scrollable).position;
+      await position.ensureVisible(tester.renderObject(rationale),
+          alignment: 0.0,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.explicit);
       await tester.pumpAndSettle();
       final rationaleRect = tester.getRect(rationale);
-      final viewportRect = tester.getRect(scrollable);
+      final viewportRect = tester.getRect(viewport);
+      expect(viewportRect.height, closeTo(position.viewportDimension, 1));
+      expect(rationaleRect.height, lessThanOrEqualTo(viewportRect.height),
+          reason: 'Entire disclosure must fit without reducing text scale.');
       expect(rationaleRect.top, greaterThanOrEqualTo(viewportRect.top - 1));
       expect(rationaleRect.bottom, lessThanOrEqualTo(viewportRect.bottom + 1));
       expect(rationale.hitTestable(), findsOneWidget);

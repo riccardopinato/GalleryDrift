@@ -107,23 +107,35 @@ class _AlbumSettingsState extends State<_AlbumSettings>
 
   @override
   Widget build(BuildContext context) {
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final theme = Theme.of(context).textTheme;
     return PopScope(canPop: !_saving, child: SafeArea(child: Padding(
-      padding: const EdgeInsets.fromLTRB(20,16,20,20),
+      padding: largeText
+          ? const EdgeInsets.fromLTRB(16,12,16,12)
+          : const EdgeInsets.fromLTRB(20,16,20,20),
       child: SizedBox(height: MediaQuery.sizeOf(context).height *
-          (MediaQuery.textScalerOf(context).scale(16) >= 24 ? 0.9 : 0.72),
+          (largeText ? 0.96 : 0.72),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: CustomScrollView(
             slivers: [
               SliverToBoxAdapter(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(GalleryLocale.t('settings'),
-                    style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height:12),
-                  Text(GalleryLocale.t('albums'),
-                    style: Theme.of(context).textTheme.titleMedium),
+                    style: largeText ? theme.titleMedium : theme.titleLarge),
                   const SizedBox(height:8),
-                  Text(GalleryLocale.t('photoAccessRationale'),
-                    style: Theme.of(context).textTheme.bodyMedium),
+                  Text(GalleryLocale.t('albums'),
+                    style: largeText ? theme.titleSmall : theme.titleMedium),
+                  const SizedBox(height:8),
+                ],
+              )),
+              // Separate disclosure sliver: readable at large text sizes and
+              // reachable independently from the following permission action.
+              SliverToBoxAdapter(child: Text(
+                GalleryLocale.t('photoAccessRationale'),
+                style: theme.bodyMedium,
+              )),
+              SliverToBoxAdapter(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
                   const SizedBox(height:12),
                   OutlinedButton.icon(onPressed: _busy || _saving ? null : _request,
                     icon: const Icon(Icons.photo_library_outlined),
