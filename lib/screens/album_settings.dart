@@ -107,41 +107,91 @@ class _AlbumSettingsState extends State<_AlbumSettings>
 
   @override
   Widget build(BuildContext context) {
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final theme = Theme.of(context).textTheme;
     return PopScope(canPop: !_saving, child: SafeArea(child: Padding(
-      padding: const EdgeInsets.fromLTRB(20,16,20,20),
-      child: SizedBox(height: MediaQuery.sizeOf(context).height * 0.72,
+      padding: largeText
+          ? const EdgeInsets.fromLTRB(16,12,16,12)
+          : const EdgeInsets.fromLTRB(20,16,20,20),
+      child: SizedBox(height: MediaQuery.sizeOf(context).height *
+          (largeText ? 0.96 : 0.72),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(GalleryLocale.t('settings'),
-            style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height:12),
-          Text(GalleryLocale.t('albums'),
-            style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height:12),
-          OutlinedButton.icon(onPressed: _busy || _saving ? null : _request,
-            icon: const Icon(Icons.photo_library_outlined),
-            label: Text(GalleryLocale.t('grant'))),
-          if (_error != null) Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(_error!, style: const TextStyle(color: Colors.orangeAccent))),
-          if (_busy || _saving) const LinearProgressIndicator(),
-          Expanded(child: _albums.isEmpty ?
-            Center(child: Text(GalleryLocale.t('none'))) :
-            ListView.builder(
-              itemCount: _albums.length,
-              itemBuilder: (context,index) {
-                final album = _albums[index];
-                return CheckboxListTile(
-                  value: _selected.contains(album.id),
-                  title: Text(album.name, maxLines: 2),
-                  onChanged: _saving ? null : (value) {
-                    if (_saving) return;
-                    setState(() {
-                      if (value == true) { _selected.add(album.id); }
-                      else { _selected.remove(album.id); }
-                    });
-                  },
-                );
-              })),
+          Expanded(child: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(GalleryLocale.t('settings'),
+                    style: largeText ? theme.titleMedium : theme.titleLarge),
+                  const SizedBox(height:8),
+                  Text(GalleryLocale.t('albums'),
+                    style: largeText ? theme.titleSmall : theme.titleMedium),
+                  const SizedBox(height:8),
+                ],
+              )),
+              // Separate disclosure sliver: readable at large text sizes and
+              // reachable independently from the following permission action.
+              SliverToBoxAdapter(child: Text(
+                GalleryLocale.t('photoAccessRationale'),
+                style: theme.bodyMedium,
+              )),
+              SliverToBoxAdapter(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const SizedBox(height:12),
+                  OutlinedButton.icon(onPressed: _busy || _saving ? null : _request,
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: Text(GalleryLocale.t('grant'))),
+                  if (_error != null) Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(_error!, style: const TextStyle(color: Colors.orangeAccent))),
+                  if (_busy || _saving) const LinearProgressIndicator(),
+                ],
+              )),
+              if (_albums.isEmpty)
+                SliverToBoxAdapter(child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Center(child: Text(GalleryLocale.t('none')))))
+              else
+                SliverList(delegate: SliverChildBuilderDelegate(
+                  (context,index) {
+                    final album = _albums[index];
+                    return CheckboxListTile(
+                      value: _selected.contains(album.id),
+                      title: Text(album.name, maxLines: 2),
+                      onChanged: _saving ? null : (value) {
+                        if (_saving) return;
+                        setState(() {
+                          if (value == true) { _selected.add(album.id); }
+                          else { _selected.remove(album.id); }
+                        });
+                      });
+                  }, childCount: _albums.length)),
+              SliverToBoxAdapter(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const SizedBox(height:18),
+                  Text(GalleryLocale.t('language')),
+                  Wrap(spacing:4, children: [
+                    for (final code in GalleryLocale.codes) ChoiceChip(
+                      label: Text(GalleryLocale.names[code]!),
+                      selected: GalleryLocale.current.value == code,
+                      onSelected: _saving ? null : (_) async {
+                        if (_saving) return;
+                        await GalleryLocale.select(code);
+                        if (mounted) setState((){});
+                      }),
+                  ]),
+                  TextButton.icon(icon: const Icon(Icons.privacy_tip_outlined),
+                    onPressed: _saving ? null : () => showDialog<void>(context:context,
+                      builder:(ctx)=> AlertDialog(
+                        title: Text(GalleryLocale.t('privacy')),
+                        content: SingleChildScrollView(
+                          child: Text(GalleryLocale.t('privacyBody'))),
+                        actions: [TextButton(onPressed:()=>Navigator.pop(ctx),
+                          child: Text(GalleryLocale.t('close')))])),
+                    label: Text(GalleryLocale.t('privacy'))),
+                ],
+              )),
+            ],
+          )),
           const SizedBox(height:12),
           Row(children: [
             Expanded(child: OutlinedButton(onPressed: _saving ? null : () {
@@ -152,27 +202,6 @@ class _AlbumSettingsState extends State<_AlbumSettings>
             Expanded(child: FilledButton(onPressed: _busy || _saving ? null : _save,
               child: Text(GalleryLocale.t('apply')))),
           ]),
-          const SizedBox(height:18),
-          Text(GalleryLocale.t('language')),
-          Wrap(spacing:4, children: [
-            for (final code in GalleryLocale.codes) ChoiceChip(
-              label: Text(GalleryLocale.names[code]!),
-              selected: GalleryLocale.current.value == code,
-              onSelected: _saving ? null : (_) async {
-                if (_saving) return;
-                await GalleryLocale.select(code);
-                if (mounted) setState((){});
-              }),
-          ]),
-          TextButton.icon(icon: const Icon(Icons.privacy_tip_outlined),
-            onPressed: _saving ? null : () => showDialog<void>(context:context,
-              builder:(ctx)=> AlertDialog(
-                title: Text(GalleryLocale.t('privacy')),
-                content: SingleChildScrollView(
-                  child: Text(GalleryLocale.t('privacyBody'))),
-                actions: [TextButton(onPressed:()=>Navigator.pop(ctx),
-                  child: Text(GalleryLocale.t('close')))])),
-            label: Text(GalleryLocale.t('privacy'))),
         ]),
       ),
     )));
