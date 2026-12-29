@@ -22,6 +22,21 @@ class FixtureGallery extends LocalGallery {
   Future<List<AssetPathEntity>> albums() async => visible;
 }
 
+class _PermissionRequestGallery extends FixtureGallery {
+  _PermissionRequestGallery() {
+    access = PermissionState.denied;
+  }
+  int permissionRequests = 0;
+
+  @override
+  Future<PermissionState> askPermission() async {
+    permissionRequests++;
+    access = PermissionState.limited;
+    visible = [AssetPathEntity(id: 'selected', name: 'Selected album only')];
+    return access;
+  }
+}
+
 class _SelectionStore extends InMemorySharedPreferencesStore {
   _SelectionStore() : super.withData({
     'flutter.${LocalGallery.selectedKey}': ['old'],
@@ -52,6 +67,87 @@ class _SelectionStore extends InMemorySharedPreferencesStore {
 }
 
 void main() {
+  test('photo access rationale has a distinct localized value in every language', () {
+    final prior = GalleryLocale.current.value;
+    try {
+      final values = <String>{};
+      for (final code in GalleryLocale.codes) {
+        GalleryLocale.current.value = code;
+        final rationale = GalleryLocale.t('photoAccessRationale');
+        expect(rationale, isNot('photoAccessRationale'));
+        expect(rationale, contains('Android'));
+        expect(rationale, isNotEmpty);
+        values.add(rationale);
+      }
+      expect(values.length, GalleryLocale.codes.length);
+    } finally {
+      GalleryLocale.current.value = prior;
+    }
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('rationale precedes explicit permission request; scale=$scale',
+        (tester) async {
+      final prior = GalleryLocale.current.value;
+      GalleryLocale.current.value = scale == 2 ? 'de' : 'it';
+      tester.view.physicalSize = const Size(720, 1280);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(() {
+        GalleryLocale.current.value = prior;
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final gallery = _PermissionRequestGallery();
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: Scaffold(body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAlbumSettings(context, gallery, {}),
+            child: const Text('Open albums'),
+          ),
+        )),
+      ));
+      await tester.tap(find.text('Open albums'));
+      await tester.pumpAndSettle();
+      final rationale = find.text(GalleryLocale.t('photoAccessRationale'));
+      final grant = find.text(GalleryLocale.t('grant'));
+      final scrollable = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      );
+      final cancel = find.text(GalleryLocale.t('cancel')).hitTestable();
+      final apply = find.text(GalleryLocale.t('apply')).hitTestable();
+      expect(scrollable, findsOneWidget);
+      expect(rationale, findsOneWidget);
+      expect(grant, findsOneWidget);
+      expect(tester.getBottomLeft(rationale).dy, lessThan(tester.getTopLeft(grant).dy));
+      expect(rationale.hitTestable(), findsOneWidget);
+      expect(cancel, findsOneWidget);
+      expect(apply, findsOneWidget);
+      expect(gallery.permissionRequests, 0);
+      expect(tester.takeException(), isNull);
+      await tester.scrollUntilVisible(grant, 90, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      expect(grant.hitTestable(), findsOneWidget);
+      expect(cancel, findsOneWidget);
+      expect(apply, findsOneWidget);
+      expect(gallery.permissionRequests, 0);
+      await tester.tap(grant.hitTestable());
+      await tester.pumpAndSettle();
+      expect(gallery.permissionRequests, 1);
+      final album = find.text('Selected album only');
+      await tester.scrollUntilVisible(album, 90, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      expect(album.hitTestable(), findsOneWidget);
+      expect(cancel, findsOneWidget);
+      expect(apply, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final writeThrows in [false, true]) {
     testWidgets('selection write failure stays open, single retry; throws=$writeThrows', (tester) async {
       SharedPreferences.setMockInitialValues({});
