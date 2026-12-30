@@ -42,6 +42,48 @@ class _FavoritesStore extends InMemorySharedPreferencesStore {
   Future<Map<String, Object>> durable() => super.getAll();
 }
 
+class _UnavailableLocaleStore extends InMemorySharedPreferencesStore {
+  _UnavailableLocaleStore() : super.withData({});
+  int reads = 0;
+
+  @override
+  Future<Map<String, Object>> getAll() async {
+    reads++;
+    throw StateError('synthetic unavailable preferences');
+  }
+}
+
+class _LocaleStore extends InMemorySharedPreferencesStore {
+  final writes = <String>[];
+  final replies = <Completer<bool>>[];
+  final bool commitBeforeError;
+
+  _LocaleStore.withUncertainCommit(this.commitBeforeError) : super.withData({
+    'flutter.gallerydrift.locale': 'it',
+    'flutter.${LocalGallery.selectedKey}': ['album'],
+    'flutter.${LocalGallery.favoritesKey}': ['favorite'],
+  });
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (key != 'flutter.gallerydrift.locale') {
+      return super.setValue(valueType, key, value);
+    }
+    writes.add(value as String);
+    final reply = Completer<bool>();
+    replies.add(reply);
+    try {
+      if (!await reply.future) return false;
+    } catch (_) {
+      if (commitBeforeError) await super.setValue(valueType, key, value);
+      rethrow;
+    }
+    return super.setValue(valueType, key, value);
+  }
+
+  Future<Map<String, Object>> durable() => super.getAll();
+}
+
 void main() {
   setUp(()=>SharedPreferences.setMockInitialValues({}));
   test('no albums and favorites enabled by default', () async {
@@ -127,6 +169,92 @@ void main() {
     expect((await store.durable())['flutter.${LocalGallery.selectedKey}'],
         ['new-album']);
   });
+  test('malformed startup locale falls back without rewriting any data', () async {
+    final prior = GalleryLocale.current.value;
+    addTearDown(() => GalleryLocale.current.value = prior);
+    GalleryLocale.current.value = 'en';
+    SharedPreferences.setMockInitialValues({
+      'gallerydrift.locale': 17,
+      LocalGallery.selectedKey: ['album'],
+      LocalGallery.favoritesKey: ['favorite'],
+    });
+    await GalleryLocale.initialize();
+    expect(GalleryLocale.current.value, 'it');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.get('gallerydrift.locale'), 17);
+    expect(await LocalGallery().selected(), {'album'});
+    expect(await LocalGallery().favorites(), {'favorite'});
+    // Only the explicit choice may replace the malformed value.
+    await GalleryLocale.select('fr');
+    expect(GalleryLocale.current.value, 'fr');
+    expect(prefs.getString('gallerydrift.locale'), 'fr');
+  });
+
+  test('unavailable preferences do not strand locale startup', () async {
+    final prior = GalleryLocale.current.value;
+    addTearDown(() {
+      GalleryLocale.current.value = prior;
+      SharedPreferences.setMockInitialValues({});
+    });
+    GalleryLocale.current.value = 'en';
+    final store = _UnavailableLocaleStore();
+    SharedPreferencesStorePlatform.instance = store;
+    await GalleryLocale.initialize();
+    expect(store.reads, 1);
+    expect(GalleryLocale.current.value, 'it');
+  });
+
+  test('valid persisted locale is restored', () async {
+    final prior = GalleryLocale.current.value;
+    addTearDown(() => GalleryLocale.current.value = prior);
+    SharedPreferences.setMockInitialValues({'gallerydrift.locale': 'de'});
+    await GalleryLocale.initialize();
+    expect(GalleryLocale.current.value, 'de');
+    expect((await SharedPreferences.getInstance()).getString('gallerydrift.locale'), 'de');
+  });
+
+  for (final uncertainWrite in [false, true]) {
+    test('locale write needs acknowledgement; uncertain=$uncertainWrite', () async {
+      final prior = GalleryLocale.current.value;
+      addTearDown(() {
+        GalleryLocale.current.value = prior;
+        SharedPreferences.setMockInitialValues({});
+      });
+      final store = _LocaleStore.withUncertainCommit(uncertainWrite);
+      SharedPreferencesStorePlatform.instance = store;
+      await GalleryLocale.initialize();
+      expect(GalleryLocale.current.value, 'it');
+      final write = GalleryLocale.select('en');
+      final failed = expectLater(write, throwsStateError);
+      await Future<void>.delayed(Duration.zero);
+      expect(store.writes, ['en']);
+      expect(GalleryLocale.current.value, 'it');
+      await expectLater(GalleryLocale.select('de'), throwsStateError);
+      expect(store.writes, ['en']);
+      if (uncertainWrite) {
+        store.replies.single.completeError(StateError('uncertain locale write'));
+      } else {
+        store.replies.single.complete(false);
+      }
+      await failed;
+      expect(GalleryLocale.current.value, 'it');
+      final beforeRetry = await store.durable();
+      expect(beforeRetry['flutter.gallerydrift.locale'],
+          uncertainWrite ? 'en' : 'it');
+      expect(beforeRetry['flutter.${LocalGallery.selectedKey}'], ['album']);
+      expect(beforeRetry['flutter.${LocalGallery.favoritesKey}'], ['favorite']);
+
+      final retry = GalleryLocale.select('fr');
+      await Future<void>.delayed(Duration.zero);
+      expect(store.writes, ['en', 'fr']);
+      expect(GalleryLocale.current.value, 'it');
+      store.replies.last.complete(true);
+      await retry;
+      expect(GalleryLocale.current.value, 'fr');
+      expect((await store.durable())['flutter.gallerydrift.locale'], 'fr');
+    });
+  }
+
   test('six locales available; language stored independently', () async {
     expect(GalleryLocale.codes.length,6);
     await GalleryLocale.select('en');
