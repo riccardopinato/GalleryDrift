@@ -100,6 +100,26 @@ class _Gallery extends LocalGallery {
   }
 }
 
+class _DelayedSelectionGallery extends _Gallery {
+  _DelayedSelectionGallery(super.photos);
+  Completer<Set<String>>? nextSelection;
+  int selectionReads = 0;
+
+  @override
+  Future<Set<String>> selected() async {
+    selectionReads++;
+    final pending = nextSelection;
+    nextSelection = null;
+    return pending == null ? {...selectedIds} : await pending.future;
+  }
+
+  @override
+  Future<List<AssetPathEntity>> albums() async => [
+    AssetPathEntity(id: 'synthetic-album', name: 'Synthetic saved album'),
+    AssetPathEntity(id: 'new-album', name: 'New saved album'),
+  ];
+}
+
 class _CatalogAnchorAlbum extends AssetPathEntity {
   _CatalogAnchorAlbum(this.photos) : super(id: 'synthetic-album', name: 'Synthetic');
   final List<AssetEntity> photos;
@@ -195,6 +215,103 @@ void main() {
     GalleryThumbnailCache.instance.clear();
   });
   tearDown(GalleryThumbnailCache.instance.clear);
+
+  testWidgets('settings waits for durable album selection on startup and resume',
+      (tester) async {
+    final initial = Completer<Set<String>>();
+    final source = _DelayedSelectionGallery([_Photo('synthetic-photo')])
+      ..nextSelection = initial;
+    await tester.pumpWidget(MaterialApp(
+      home: GalleryHome(source: source, visualIndex: _BlockedIndex()),
+    ));
+    await tester.pump();
+    expect(source.selectionReads, 1);
+    final settings = find.byWidgetPredicate((w) => w is IconButton &&
+        w.tooltip == GalleryLocale.t('settings'));
+    expect(tester.widget<IconButton>(settings).onPressed, isNull);
+    await tester.tap(settings);
+    await tester.pump();
+    expect(find.byType(CheckboxListTile), findsNothing);
+
+    initial.complete({'synthetic-album'});
+    await tester.pumpAndSettle();
+    final stale = tester.widget<IconButton>(settings).onPressed!;
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    final oldAlbum = find.widgetWithText(CheckboxListTile, 'Synthetic saved album');
+    expect(tester.widget<CheckboxListTile>(oldAlbum).value, isTrue);
+    await tester.tap(find.widgetWithText(OutlinedButton, GalleryLocale.t('cancel')));
+    await tester.pumpAndSettle();
+
+    final resumed = Completer<Set<String>>();
+    source
+      ..selectedIds = {'new-album'}
+      ..nextSelection = resumed;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(tester.widget<IconButton>(settings).onPressed, isNull);
+    // A callback retained from before pause must also be rejected.
+    stale();
+    await tester.pump();
+    expect(find.byType(CheckboxListTile), findsNothing);
+
+    resumed.complete({'new-album'});
+    await tester.pumpAndSettle();
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    final newAlbum = find.widgetWithText(CheckboxListTile, 'New saved album');
+    expect(tester.widget<CheckboxListTile>(oldAlbum).value, isFalse);
+    expect(tester.widget<CheckboxListTile>(newAlbum).value, isTrue);
+    await tester.tap(find.widgetWithText(OutlinedButton, GalleryLocale.t('cancel')));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('confirmed selection survives a downstream gallery read error',
+      (tester) async {
+    final source = _DelayedSelectionGallery([_Photo('synthetic-photo')])
+      ..failNextQuery = true;
+    await tester.pumpWidget(MaterialApp(
+      home: GalleryHome(source: source, visualIndex: _BlockedIndex()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text(GalleryLocale.t('galleryLoadError')), findsOneWidget);
+    final settings = find.byWidgetPredicate((w) => w is IconButton &&
+        w.tooltip == GalleryLocale.t('settings'));
+    expect(tester.widget<IconButton>(settings).onPressed, isNotNull);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    final existing = find.widgetWithText(CheckboxListTile, 'Synthetic saved album');
+    expect(tester.widget<CheckboxListTile>(existing).value, isTrue);
+    await tester.tap(find.widgetWithText(OutlinedButton, GalleryLocale.t('cancel')));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('completed selection read error retains explicit settings recovery',
+      (tester) async {
+    final pending = Completer<Set<String>>();
+    final source = _DelayedSelectionGallery([_Photo('synthetic-photo')])
+      ..nextSelection = pending;
+    await tester.pumpWidget(MaterialApp(
+      home: GalleryHome(source: source, visualIndex: _BlockedIndex()),
+    ));
+    await tester.pump();
+    pending.completeError(StateError('synthetic selection read failure'));
+    await tester.pumpAndSettle();
+    expect(find.text(GalleryLocale.t('galleryLoadError')), findsOneWidget);
+    final settings = find.byWidgetPredicate((w) => w is IconButton &&
+        w.tooltip == GalleryLocale.t('settings'));
+    expect(tester.widget<IconButton>(settings).onPressed, isNotNull);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(CheckboxListTile, 'Synthetic saved album'),
+        findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, GalleryLocale.t('cancel')));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('transient gallery failure offers a single localized retry', (tester) async {
     final photo = _Photo('retry-photo');
