@@ -127,7 +127,9 @@ class _LocalPhotoState extends State<LocalPhoto> {
     final warm = widget.contain ? null :
         GalleryThumbnailCache.instance.peek(widget.asset.id);
     if (warm != null) {
-      return LocalPhoto.decodedImage(warm, contain: false);
+      return LocalPhoto.decodedImage(warm, contain: false,
+        errorBuilder: (_, error, stackTrace) => _placeholder(),
+      );
     }
     final serial = _loadSerial;
     return FutureBuilder<Uint8List?>(
@@ -145,7 +147,7 @@ class _LocalPhotoState extends State<LocalPhoto> {
         return LocalPhoto.decodedImage(
           bytes,
           contain: widget.contain,
-          errorBuilder: widget.contain ? (_, error, stackTrace) => _failed(serial) : null,
+          errorBuilder: (_, error, stackTrace) => _failed(serial),
         );
       },
     );
