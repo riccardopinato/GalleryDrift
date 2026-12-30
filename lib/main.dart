@@ -129,6 +129,10 @@ class _GalleryHomeState extends State<GalleryHome>
           (selected.length != _selected.length || !selected.containsAll(_selected))) {
         _openViewEpoch.value++;
       }
+      // Selection metadata is already authoritative, even if a later
+      // permission, favorite or MediaStore query fails. Store only this
+      // confirmed snapshot; media admission remains guarded below.
+      _selected = Set<String>.of(selected);
       await _favoritesTail;
       final favoritesRevision = _favoritesRevision;
       Set<String>? readFavorites;
@@ -153,7 +157,7 @@ class _GalleryHomeState extends State<GalleryHome>
       for (final id in _trashedSinceRefresh) {
         _source.applyTrashed(id);
       }
-      setState((){_selected=selected;
+      setState((){
         if (favorites == null) {
           _favoritesAvailable.value = false;
           _favoritesOnly = false;
@@ -213,6 +217,10 @@ class _GalleryHomeState extends State<GalleryHome>
       );
 
   Future<void> _openSettings() async {
+    // Settings edits the complete album-selection snapshot supplied here.
+    // Never open it while a durable selection/access refresh is in flight.
+    if (!mounted || _paused || _checkingAccess.value ||
+        ModalRoute.of(context)?.isCurrent != true) return;
     final changed=await showAlbumSettings(context,_source,_selected);
     // Android permission changes persist even if the album sheet is cancelled.
     if (mounted) await _refresh(selectionChanged: changed == true);
@@ -430,9 +438,12 @@ class _GalleryHomeState extends State<GalleryHome>
               } : null,
               icon:Icon(!_favoritesAvailable.value ? Icons.warning_amber_rounded :
                 _favoritesOnly ? Icons.favorite : Icons.favorite_border))),
-            Positioned(right:10,top:5,child:IconButton.filledTonal(
-              tooltip:GalleryLocale.t('settings'),
-              onPressed:_openSettings,icon:const Icon(Icons.settings))),
+            Positioned(right:10,top:5,child:ValueListenableBuilder<bool>(
+              valueListenable:_checkingAccess,
+              builder:(_,checking,__)=>IconButton.filledTonal(
+                tooltip:GalleryLocale.t('settings'),
+                onPressed:checking ? null : _openSettings,
+                icon:const Icon(Icons.settings)))),
           ]));
         }))),
       if (!_busy && _error == null && !_favoritesAvailable.value)
