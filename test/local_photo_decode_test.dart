@@ -350,6 +350,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('cold and warm canvas thumbnails handle codec failures locally', (tester) async {
+    final cache = GalleryThumbnailCache.instance;
+    cache.clear();
+    addTearDown(cache.clear);
+    final photo = _ControlledPhoto('tile-decode-error');
+    Widget host() => MaterialApp(home: LocalPhoto(asset: photo));
+
+    await tester.pumpWidget(host());
+    expect(find.byType(FutureBuilder<Uint8List?>), findsOneWidget);
+    photo.result.complete(Uint8List.fromList(png));
+    await tester.pumpAndSettle();
+
+    void checkInstalledFallback() {
+      final finder = find.byType(Image);
+      final image = tester.widget<Image>(finder);
+      // Exercise the real Image error callback as in the detail test;
+      // codec scheduling itself is platform-dependent.
+      expect(image.errorBuilder, isNotNull);
+      final failed = image.errorBuilder!(
+        tester.element(finder), StateError('synthetic codec failure'), StackTrace.current,
+      ) as ColoredBox;
+      final icon = (failed.child as Center).child as Icon;
+      expect(icon.icon, Icons.image_outlined);
+      expect(tester.takeException(), isNull);
+    }
+
+    // The pending future completed within its FutureBuilder.
+    expect(find.byType(FutureBuilder<Uint8List?>), findsOneWidget);
+    checkInstalledFallback();
+
+    // Rebuilding the same tile exercises the synchronous warmed cache path.
+    await tester.pumpWidget(host());
+    await tester.pumpAndSettle();
+    expect(find.byType(FutureBuilder<Uint8List?>), findsNothing);
+    checkInstalledFallback();
+    expect(photo.reads, 1);
+  });
+
   testWidgets('detail decoder error builder exposes the same guarded retry', (tester) async {
     final recovery = Completer<Uint8List?>();
     final photo = _RetryPhoto('decode-failure', [
