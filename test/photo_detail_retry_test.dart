@@ -333,6 +333,68 @@ void main() {
     });
   }
 
+  testWidgets('stale favorite action never toggles a different album photo',
+      (tester) async {
+    final photos = [_Photo('favorite-first'), _Photo('favorite-second')];
+    final album = _StrictBoundAlbum(photos);
+    album.count.complete(photos.length);
+    final favored = <String>[];
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos.first, album: album,
+      isFavorite: (_) => false,
+      onFavorite: (asset) async { favored.add(asset.id); },
+      onTrashed: (_) async {},
+    )));
+    await tester.pumpAndSettle();
+    final favorite = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
+    final oldFavorite = tester.widget<IconButton>(favorite).onPressed!;
+    final pager = tester.widget<PageView>(
+      find.byKey(const Key('gallerydrift-album-pageview')));
+    pager.controller!.jumpToPage(1);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('favorite-second'), findsOneWidget);
+    oldFavorite();
+    await tester.pumpAndSettle();
+    expect(favored, isEmpty);
+    await tester.tap(favorite);
+    await tester.pumpAndSettle();
+    expect(favored, ['favorite-second']);
+
+    pager.controller!.jumpToPage(0);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('favorite-first'), findsOneWidget);
+    // Returning to the original photo does not revive its stale action.
+    oldFavorite();
+    await tester.pumpAndSettle();
+    expect(favored, ['favorite-second']);
+    await tester.tap(favorite);
+    await tester.pumpAndSettle();
+    expect(favored, ['favorite-second', 'favorite-first']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('disposed single-photo favorite callback cannot mutate metadata',
+      (tester) async {
+    final favored = <String>[];
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: _Photo('single-photo'),
+      isFavorite: (_) => false,
+      onFavorite: (asset) async { favored.add(asset.id); },
+      onTrashed: (_) async {},
+    )));
+    await tester.pumpAndSettle();
+    final favorite = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('favorites'));
+    final stale = tester.widget<IconButton>(favorite).onPressed!;
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    await tester.pumpAndSettle();
+    stale();
+    await tester.pumpAndSettle();
+    expect(favored, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('detail image retry is bound to the active album page and live scope',
       (tester) async {
     final photos = [_Photo('first-image'), _Photo('second-image')];

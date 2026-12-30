@@ -204,9 +204,11 @@ class _PhotoDetailState extends State<PhotoDetail> {
 
   bool get _favoriteAvailable => widget.favoriteAvailability?.value ?? true;
 
-  Future<void> _favorite() async {
-    final target = _current;
-    if (target == null || _busy || !_albumAdmitted || !_favoriteAvailable) return;
+  Future<void> _favorite(AssetEntity target, int revision) async {
+    // Bind this deferred action to the photo and activation that rendered it.
+    // A retained callback must never toggle whichever page is current now.
+    if (!mounted || _busy || !_albumAdmitted || !_favoriteAvailable ||
+        revision != _activationRevision || _current?.id != target.id) return;
     setState(() => _busy = true);
     try {
       await widget.onFavorite(target);
@@ -220,10 +222,11 @@ class _PhotoDetailState extends State<PhotoDetail> {
   }
 
   Widget _favoriteAction(AssetEntity? active) {
+    final revision = _activationRevision;
     Widget action(bool available) => IconButton(
       tooltip: GalleryLocale.t(available ? 'favorites' : 'favoritesUnavailable'),
       onPressed: !available || _busy || active == null || !_albumAdmitted
-          ? null : _favorite,
+          ? null : () => _favorite(active, revision),
       icon: Icon(!available ? Icons.warning_amber_rounded :
         active != null && widget.isFavorite(active)
             ? Icons.favorite : Icons.favorite_border));
