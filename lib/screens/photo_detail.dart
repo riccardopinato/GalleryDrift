@@ -240,10 +240,10 @@ class _PhotoDetailState extends State<PhotoDetail> {
   bool get _trashAvailable => Platform.isAndroid ||
       (kDebugMode && widget.moveToTrashForTest != null);
 
-  Future<void> _trash() async {
-    if (!mounted || !_trashAvailable || _busy || _current == null ||
-        !_albumAdmitted) return;
-    final target = _current!;
+  Future<void> _trash(AssetEntity target, int revision) async {
+    // Bind confirmation to the photo and activation that rendered the action.
+    if (!mounted || !_trashAvailable || _busy || !_albumAdmitted ||
+        revision != _activationRevision || _current?.id != target.id) return;
     // Reserve the action before showing the dialog. A stale button callback
     // must not open another dialog or start a second native request.
     setState(() => _busy = true);
@@ -259,7 +259,10 @@ class _PhotoDetailState extends State<PhotoDetail> {
               child: Text(GalleryLocale.t('trash'))),
           ],
         ));
-      if (yes != true || !mounted || !_albumAdmitted) return;
+      // While the dialog was open, the underlying album may have changed.
+      // Do not invoke the native request for a no-longer-current activation.
+      if (yes != true || !mounted || !_albumAdmitted ||
+          revision != _activationRevision || _current?.id != target.id) return;
       final moveToTrash = kDebugMode ? widget.moveToTrashForTest : null;
       final onTrashed = widget.onTrashed;
       final messenger = ScaffoldMessenger.maybeOf(context);
@@ -313,6 +316,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
       );
     }
     final active = _current;
+    final activationRevision = _activationRevision;
     final title = active?.title ?? widget.album?.name ??
       GalleryLocale.t('info');
     final albumName = widget.album?.name ?? GalleryLocale.t('info');
@@ -333,7 +337,8 @@ class _PhotoDetailState extends State<PhotoDetail> {
           _favoriteAction(active),
           if (_trashAvailable) IconButton(
             tooltip: GalleryLocale.t('trash'),
-            onPressed: _busy || active == null || !_albumAdmitted ? null : _trash,
+            onPressed: _busy || active == null || !_albumAdmitted
+                ? null : () => _trash(active, activationRevision),
             icon: const Icon(Icons.delete_outline)),
         ],
       ),
