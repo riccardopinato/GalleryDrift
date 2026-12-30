@@ -497,6 +497,102 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('trash button callback is bound to the rendered album activation',
+      (tester) async {
+    final photos = [_Photo('trash-original'), _Photo('trash-current')];
+    final album = _StrictBoundAlbum(photos);
+    album.count.complete(photos.length);
+    final requests = <List<String>>[];
+    final reconciled = <String>[];
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos.first, album: album,
+      isFavorite: (_) => false,
+      onFavorite: (_) async {},
+      onTrashed: (asset) async { reconciled.add(asset.id); },
+      moveToTrashForTest: (assets) async {
+        requests.add(assets.map((asset) => asset.id).toList());
+        // No OS-confirmed deletion in this synthetic fixture.
+        return [];
+      },
+    )));
+    await tester.pumpAndSettle();
+    final trash = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('trash'));
+    final stale = tester.widget<IconButton>(trash).onPressed!;
+    final pager = tester.widget<PageView>(
+      find.byKey(const Key('gallerydrift-album-pageview')),
+    );
+    pager.controller!.jumpToPage(1);
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(trash).onPressed, isNotNull);
+    stale();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(requests, isEmpty);
+
+    // Returning to the original photo does not revive its old activation.
+    pager.controller!.jumpToPage(0);
+    await tester.pumpAndSettle();
+    stale();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(requests, isEmpty);
+
+    await tester.tap(trash);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, GalleryLocale.t('trash')));
+    await tester.pumpAndSettle();
+    expect(requests, [[photos.first.id]]);
+    expect(reconciled, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('trash confirmation cannot target an invalidated album activation',
+      (tester) async {
+    final photos = [_Photo('confirm-original'), _Photo('confirm-current')];
+    final album = _StrictBoundAlbum(photos);
+    album.count.complete(photos.length);
+    final requests = <List<String>>[];
+    final reconciled = <String>[];
+    await tester.pumpWidget(MaterialApp(home: PhotoDetail(
+      asset: photos.first, album: album,
+      isFavorite: (_) => false,
+      onFavorite: (_) async {},
+      onTrashed: (asset) async { reconciled.add(asset.id); },
+      moveToTrashForTest: (assets) async {
+        requests.add(assets.map((asset) => asset.id).toList());
+        return [];
+      },
+    )));
+    await tester.pumpAndSettle();
+    final trash = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == GalleryLocale.t('trash'));
+    final pager = tester.widget<PageView>(
+      find.byKey(const Key('gallerydrift-album-pageview')),
+    );
+    await tester.tap(trash);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    // Force delayed activation while modal is open, as can happen with
+    // a programmatic page update; no real media provider is touched.
+    pager.controller!.jumpToPage(1);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, GalleryLocale.t('trash')));
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    expect(reconciled, isEmpty);
+    expect(tester.widget<IconButton>(trash).onPressed, isNotNull);
+
+    await tester.tap(trash);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, GalleryLocale.t('trash')));
+    await tester.pumpAndSettle();
+    expect(requests, [[photos.last.id]]);
+    expect(reconciled, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('stale trash callbacks make one request and reconcile after viewer disposal',
       (tester) async {
     final photo = _Photo('confirmed');
