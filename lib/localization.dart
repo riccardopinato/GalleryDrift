@@ -8,17 +8,39 @@ abstract final class GalleryLocale {
     'es':'Español','de':'Deutsch','pt':'Português'};
   static final current = ValueNotifier<String>('it');
 
+  static bool _selecting = false;
+
   static Future<void> initialize() async {
-    final prefs = await SharedPreferences.getInstance();
-    final code = prefs.getString('gallerydrift.locale') ?? 'it';
-    current.value = codes.contains(code) ? code : 'it';
+    // Locale is optional presentation metadata, not a startup prerequisite.
+    // Preserve malformed or unavailable storage; only an explicit selection
+    // may replace the stored locale. Gallery admission remains independent.
+    var code = 'it';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.get('gallerydrift.locale');
+      if (stored is String && codes.contains(stored)) code = stored;
+    } catch (_) {
+      // The app can render in its default language even when preferences fail.
+    }
+    current.value = code;
   }
 
   static Future<void> select(String code) async {
     if (!codes.contains(code)) return;
-    current.value = code;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('gallerydrift.locale',code);
+    if (_selecting) throw StateError('Language selection already being saved');
+    _selecting = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      // A failed native write may still change the optimistic preference
+      // cache. Keep the current UI language until persistence is acknowledged.
+      // Do not reload or roll back the entire shared preference store.
+      if (!await prefs.setString('gallerydrift.locale', code)) {
+        throw StateError('Language selection was not saved');
+      }
+      current.value = code;
+    } finally {
+      _selecting = false;
+    }
   }
 
   static String t(String key) => (_texts[current.value] ?? _texts['en']!)[key] ??

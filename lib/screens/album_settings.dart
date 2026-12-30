@@ -27,6 +27,7 @@ class _AlbumSettingsState extends State<_AlbumSettings>
   bool _paused = false;
   bool _busy = false;
   bool _saving = false;
+  bool _languageError = false;
   String? _error;
 
   @override
@@ -105,6 +106,19 @@ class _AlbumSettingsState extends State<_AlbumSettings>
     }
   }
 
+  Future<void> _saveLanguage(String code) async {
+    if (!mounted || _busy || _saving ||
+        ModalRoute.of(context)?.isCurrent != true) return;
+    setState(() { _saving = true; _languageError = false; });
+    try {
+      await GalleryLocale.select(code);
+    } catch (_) {
+      if (mounted) setState(() => _languageError = true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
@@ -173,12 +187,15 @@ class _AlbumSettingsState extends State<_AlbumSettings>
                     for (final code in GalleryLocale.codes) ChoiceChip(
                       label: Text(GalleryLocale.names[code]!),
                       selected: GalleryLocale.current.value == code,
-                      onSelected: _saving ? null : (_) async {
-                        if (_saving) return;
-                        await GalleryLocale.select(code);
-                        if (mounted) setState((){});
+                      onSelected: _busy || _saving ? null : (_) {
+                        unawaited(_saveLanguage(code));
                       }),
                   ]),
+                  if (_languageError) Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(GalleryLocale.t('error'),
+                      key: const Key('gallerydrift-language-save-error'),
+                      style: const TextStyle(color: Colors.orangeAccent))),
                   TextButton.icon(icon: const Icon(Icons.privacy_tip_outlined),
                     onPressed: _saving ? null : () => showDialog<void>(context:context,
                       builder:(ctx)=> AlertDialog(

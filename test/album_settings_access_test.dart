@@ -66,6 +66,27 @@ class _SelectionStore extends InMemorySharedPreferencesStore {
   Future<Map<String, Object>> durable() => super.getAll();
 }
 
+class _LanguageFailureStore extends InMemorySharedPreferencesStore {
+  _LanguageFailureStore() : super.withData({'flutter.gallerydrift.locale': 'it'});
+  int languageWrites = 0;
+  bool fail = true;
+  bool throwOnFailure = false;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (key == 'flutter.gallerydrift.locale') {
+      languageWrites++;
+      if (fail) {
+        if (throwOnFailure) throw StateError('synthetic language failure');
+        return false;
+      }
+    }
+    return super.setValue(valueType, key, value);
+  }
+
+  Future<Map<String, Object>> durable() => super.getAll();
+}
+
 void main() {
   test('photo access rationale has a distinct localized value in every language', () {
     final prior = GalleryLocale.current.value;
@@ -253,6 +274,61 @@ void main() {
     });
   }
 
+
+  for (final writeThrows in [false, true]) {
+    testWidgets('language save failure is visible and retryable; throws=$writeThrows',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = _LanguageFailureStore()..throwOnFailure = writeThrows;
+      SharedPreferencesStorePlatform.instance = store;
+      final prior = GalleryLocale.current.value;
+      addTearDown(() {
+        GalleryLocale.current.value = prior;
+        SharedPreferences.setMockInitialValues({});
+      });
+      await GalleryLocale.initialize();
+      final gallery = FixtureGallery();
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showAlbumSettings(context, gallery, {}),
+          child: const Text('Open albums')),
+      ))));
+      await tester.tap(find.text('Open albums'));
+      await tester.pumpAndSettle();
+      final english = find.widgetWithText(ChoiceChip, 'English');
+      final italian = find.widgetWithText(ChoiceChip, 'Italiano');
+      final scrollable = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(english, 90, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(italian).selected, isTrue);
+      final stale = tester.widget<ChoiceChip>(english).onSelected!;
+      stale(true);
+      stale(true);
+      await tester.pumpAndSettle();
+      expect(store.languageWrites, 1);
+      expect(GalleryLocale.current.value, 'it');
+      expect(tester.widget<ChoiceChip>(italian).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(english).selected, isFalse);
+      final error = find.byKey(const Key('gallerydrift-language-save-error'));
+      expect(error, findsOneWidget);
+      expect((await store.durable())['flutter.gallerydrift.locale'], 'it');
+      expect(tester.takeException(), isNull);
+      store.fail = false;
+      await tester.ensureVisible(english);
+      await tester.pumpAndSettle();
+      await tester.tap(english.hitTestable());
+      await tester.pumpAndSettle();
+      expect(store.languageWrites, 2);
+      expect(GalleryLocale.current.value, 'en');
+      expect(tester.widget<ChoiceChip>(english).selected, isTrue);
+      expect(error, findsNothing);
+      expect((await store.durable())['flutter.gallerydrift.locale'], 'en');
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('open album sheet removes previous names on downgrade and revoke',
       (tester) async {
