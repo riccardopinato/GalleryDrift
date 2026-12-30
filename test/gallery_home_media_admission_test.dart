@@ -46,6 +46,7 @@ class _Gallery extends LocalGallery {
   bool saveBlocked = false;
   bool commitBeforeSaveError = false;
   bool failNextFavoriteRead = false;
+  int favoriteSaves = 0;
   AssetPathEntity? anchorAlbum;
 
   @override
@@ -83,6 +84,7 @@ class _Gallery extends LocalGallery {
   }
   @override
   Future<void> saveFavorites(Set<String> ids) async {
+    favoriteSaves++;
     final pending = nextSave;
     nextSave = null;
     if (pending != null) {
@@ -212,6 +214,123 @@ void main() {
     await tester.pumpAndSettle();
     expect(source.photoQueries, 2);
     expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas).items.map((p) => p.id), [photo.id]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('unreadable favorites do not block photos or permit blind writes',
+      (tester) async {
+    final favorite = _Photo('stored-favorite');
+    final other = _Photo('other-photo');
+    final source = _Gallery([favorite, other])
+      ..stored = {favorite.id}
+      ..failNextFavoriteRead = true;
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+
+    expect(source.photoQueries, 1);
+    expect(find.text(GalleryLocale.t('galleryLoadError')), findsNothing);
+    expect(find.text(GalleryLocale.t('favoritesUnavailable')), findsOneWidget);
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas)
+      .items.map((p) => p.id), [favorite.id, other.id]);
+    expect(tester.widget<IconButton>(
+      find.byWidgetPredicate((w) => w is IconButton &&
+        w.tooltip == GalleryLocale.t('favoritesUnavailable'))).onPressed, isNull);
+
+    final detail = await _openDetail(
+      tester, tester.widget<DriftCanvas<AssetEntity>>(_canvas), favorite);
+    expect(detail.favoriteAvailability!.value, isFalse);
+    expect(detail.isFavorite(favorite), isFalse);
+    expect(tester.widget<IconButton>(
+      find.byWidgetPredicate((w) => w is IconButton &&
+        w.tooltip == GalleryLocale.t('favoritesUnavailable'))).onPressed, isNull);
+    await expectLater(detail.onFavorite(favorite), throwsStateError);
+    expect(source.favoriteSaves, 0);
+    expect(source.stored, {favorite.id});
+    Navigator.of(tester.element(find.byType(PhotoDetail))).pop();
+    await tester.pumpAndSettle();
+
+    // A repeat failure and stale retry callbacks must not erase the data
+    // or issue multiple refreshes. Recover on one subsequent durable read.
+    source.failNextFavoriteRead = true;
+    final retry = find.byKey(const Key('gallerydrift-favorites-read-retry'));
+    final stale = tester.widget<TextButton>(retry).onPressed!;
+    stale();
+    stale();
+    await tester.pumpAndSettle();
+    expect(source.photoQueries, 2);
+    expect(retry, findsOneWidget);
+    expect(_canvas, findsOneWidget);
+    expect(source.favoriteSaves, 0);
+    expect(source.stored, {favorite.id});
+
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(source.photoQueries, 3);
+    expect(retry, findsNothing);
+    await tester.tap(find.byTooltip(GalleryLocale.t('favorites')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<DriftCanvas<AssetEntity>>(_canvas)
+      .items.map((p) => p.id), [favorite.id]);
+    expect(source.favoriteSaves, 0);
+    expect(source.stored, {favorite.id});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('favorite metadata failure does not bypass denied media access',
+      (tester) async {
+    final source = _Gallery([_Photo('denied-photo')])
+      ..failNextFavoriteRead = true
+      ..access = PermissionState.denied;
+    await tester.pumpWidget(MaterialApp(
+      home: GalleryHome(source: source, visualIndex: _BlockedIndex()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text(GalleryLocale.t('denied')), findsOneWidget);
+    expect(find.byKey(const Key('gallerydrift-favorites-read-retry')), findsNothing);
+    expect(_canvas, findsNothing);
+    expect(source.photoQueries, 0);
+    expect(source.favoriteSaves, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a failed full-access refresh invalidates a stale detail favorite action',
+      (tester) async {
+    final photo = _Photo('stored-favorite');
+    final source = _Gallery([photo])..stored = {photo.id};
+    final index = _BlockedIndex();
+    await _openHome(tester, source, index);
+    final detail = await _openDetail(
+      tester, tester.widget<DriftCanvas<AssetEntity>>(_canvas), photo);
+    final favoriteAction = find.byWidgetPredicate((w) =>
+      w is IconButton && w.tooltip == GalleryLocale.t('favorites'));
+    final stale = tester.widget<IconButton>(favoriteAction).onPressed!;
+    expect(detail.isFavorite(photo), isTrue);
+    source.failNextFavoriteRead = true;
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    // Standalone detail may survive a full-access recheck, but favorites
+    // are no longer authoritative and a captured callback cannot write.
+    expect(find.byType(PhotoDetail), findsOneWidget);
+    expect(detail.favoriteAvailability!.value, isFalse);
+    expect(detail.isFavorite(photo), isFalse);
+    expect(tester.widget<IconButton>(
+      find.byWidgetPredicate((w) => w is IconButton &&
+        w.tooltip == GalleryLocale.t('favoritesUnavailable'))).onPressed, isNull);
+    stale();
+    await tester.pumpAndSettle();
+    expect(source.favoriteSaves, 0);
+    expect(source.stored, {photo.id});
+    Navigator.of(tester.element(find.byType(PhotoDetail))).pop();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('gallerydrift-favorites-read-retry')), findsOneWidget);
+    expect(_canvas, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../localization.dart';
@@ -18,6 +18,7 @@ class PhotoDetail extends StatefulWidget {
     required this.isFavorite,
     required this.onFavorite,
     required this.onTrashed,
+    this.favoriteAvailability,
     this.album,
     this.initialIndex = 0,
     this.moveToTrashForTest,
@@ -32,6 +33,7 @@ class PhotoDetail extends StatefulWidget {
   final bool Function(AssetEntity) isFavorite;
   final Future<void> Function(AssetEntity) onFavorite;
   final Future<void> Function(AssetEntity) onTrashed;
+  final ValueListenable<bool>? favoriteAvailability;
   final VoidCallback? onAlbumScopeChanged;
   final bool Function()? isAlbumScopeCurrent;
   final bool Function()? isMediaRetryCurrent;
@@ -200,9 +202,11 @@ class _PhotoDetailState extends State<PhotoDetail> {
     }
   }
 
+  bool get _favoriteAvailable => widget.favoriteAvailability?.value ?? true;
+
   Future<void> _favorite() async {
     final target = _current;
-    if (target == null || _busy || !_albumAdmitted) return;
+    if (target == null || _busy || !_albumAdmitted || !_favoriteAvailable) return;
     setState(() => _busy = true);
     try {
       await widget.onFavorite(target);
@@ -213,6 +217,21 @@ class _PhotoDetailState extends State<PhotoDetail> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Widget _favoriteAction(AssetEntity? active) {
+    Widget action(bool available) => IconButton(
+      tooltip: GalleryLocale.t(available ? 'favorites' : 'favoritesUnavailable'),
+      onPressed: !available || _busy || active == null || !_albumAdmitted
+          ? null : _favorite,
+      icon: Icon(!available ? Icons.warning_amber_rounded :
+        active != null && widget.isFavorite(active)
+            ? Icons.favorite : Icons.favorite_border));
+    final availability = widget.favoriteAvailability;
+    return availability == null ? action(true) : ValueListenableBuilder<bool>(
+      valueListenable: availability,
+      builder: (_, available, __) => action(available),
+    );
   }
 
   bool get _trashAvailable => Platform.isAndroid ||
@@ -308,11 +327,7 @@ class _PhotoDetailState extends State<PhotoDetail> {
               style: const TextStyle(color: Colors.white60, fontSize: 11)),
           ]),
         actions: [
-          IconButton(
-            tooltip: GalleryLocale.t('favorites'),
-            onPressed: _busy || active == null || !_albumAdmitted ? null : _favorite,
-            icon: Icon(active != null && widget.isFavorite(active)
-              ? Icons.favorite : Icons.favorite_border)),
+          _favoriteAction(active),
           if (_trashAvailable) IconButton(
             tooltip: GalleryLocale.t('trash'),
             onPressed: _busy || active == null || !_albumAdmitted ? null : _trash,

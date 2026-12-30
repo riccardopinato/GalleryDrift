@@ -52,6 +52,8 @@ class _GalleryHomeState extends State<GalleryHome>
   // Even full-to-full access does not prove that snapshot is still current.
   final _searchViewEpoch = ValueNotifier<int>(0);
   final _checkingAccess = ValueNotifier<bool>(true);
+  // Unreadable favorites are a metadata failure, not a MediaStore failure.
+  final _favoritesAvailable = ValueNotifier<bool>(true);
   bool _paused = false;
   int _openAlbumViews = 0;
   Set<String> _selected = {};
@@ -80,6 +82,7 @@ class _GalleryHomeState extends State<GalleryHome>
     _openViewEpoch.dispose();
     _searchViewEpoch.dispose();
     _checkingAccess.dispose();
+    _favoritesAvailable.dispose();
     _visual.dispose();
     super.dispose();
   }
@@ -128,7 +131,15 @@ class _GalleryHomeState extends State<GalleryHome>
       }
       await _favoritesTail;
       final favoritesRevision = _favoritesRevision;
-      final favorites=await _source.favorites();
+      Set<String>? readFavorites;
+      try {
+        readFavorites = await _source.favorites();
+      } catch (_) {
+        // Do not overwrite or interpret an unreadable persisted favorite set
+        // as empty. Photo admission is independent of this metadata.
+      }
+      if (!mounted || !_accessEpoch.isCurrent(revision)) return;
+      final favorites = readFavorites;
       final access = selected.isNotEmpty ? await _source.permission() : null;
       if (!mounted || !_accessEpoch.isCurrent(revision)) return;
       if (!_accessEpoch.canKeepOpenViews(
@@ -143,8 +154,14 @@ class _GalleryHomeState extends State<GalleryHome>
         _source.applyTrashed(id);
       }
       setState((){_selected=selected;
-        _favorites=(favoritesRevision == _favoritesRevision ? favorites : _favorites)
-            .difference(_trashedSinceRefresh);
+        if (favorites == null) {
+          _favoritesAvailable.value = false;
+          _favoritesOnly = false;
+        } else if (favoritesRevision == _favoritesRevision) {
+          _favorites = favorites;
+          _favoritesAvailable.value = true;
+        }
+        _favorites = _favorites.difference(_trashedSinceRefresh);
         _assets=photos.where((photo) => !_trashedSinceRefresh.contains(photo.id)).toList();
         _busy=false;_error=selected.isNotEmpty &&
           !(access?.hasAccess ?? false) ? 'denied' : null;});
@@ -161,7 +178,9 @@ class _GalleryHomeState extends State<GalleryHome>
   }
 
   void _retryRefresh() {
-    if (!mounted || _paused || _busy || _error != 'galleryLoadError') return;
+    if (!mounted || _paused || _busy ||
+        (_error != 'galleryLoadError' &&
+          !(_error == null && !_favoritesAvailable.value))) return;
     unawaited(_refresh());
   }
 
@@ -212,9 +231,15 @@ class _GalleryHomeState extends State<GalleryHome>
             viewEpoch == _openViewEpoch.value &&
             !_trashedSinceRefresh.contains(photo.id);
         if (!canMutate()) return;
+        if (!_favoritesAvailable.value) {
+          throw StateError('Favorites unavailable; retry in gallery');
+        }
         final desired = !_favorites.contains(photo.id);
         final next = await _source.favorites();
         if (!canMutate()) return;
+        if (!_favoritesAvailable.value) {
+          throw StateError('Favorites unavailable; retry in gallery');
+        }
         if (desired) {
           next.add(photo.id);
         } else {
@@ -294,7 +319,9 @@ class _GalleryHomeState extends State<GalleryHome>
             asset: photo,
             album: origin?.album,
             initialIndex: origin?.index ?? 0,
-            isFavorite: (asset) => _favorites.contains(asset.id),
+            isFavorite: (asset) => _favoritesAvailable.value &&
+                _favorites.contains(asset.id),
+            favoriteAvailability: _favoritesAvailable,
             onFavorite: (asset) => _toggleFavorite(asset, epoch),
             onTrashed: _onTrashed,
             onAlbumScopeChanged: () {
@@ -392,14 +419,39 @@ class _GalleryHomeState extends State<GalleryHome>
                   backgroundColor:const Color(0xD31B1B22),
                   foregroundColor:Colors.white))),
             Positioned(right:62,top:5,child:IconButton.filledTonal(
-              tooltip:GalleryLocale.t('favorites'),
-              onPressed:()=>setState(()=>_favoritesOnly=!_favoritesOnly),
-              icon:Icon(_favoritesOnly ? Icons.favorite : Icons.favorite_border))),
+              tooltip:GalleryLocale.t(_favoritesAvailable.value
+                  ? 'favorites' : 'favoritesUnavailable'),
+              onPressed:_favoritesAvailable.value ? () {
+                // A stale callback from before a failed refresh cannot
+                // re-enable a filter backed by unavailable metadata.
+                if (_favoritesAvailable.value) {
+                  setState(()=>_favoritesOnly=!_favoritesOnly);
+                }
+              } : null,
+              icon:Icon(!_favoritesAvailable.value ? Icons.warning_amber_rounded :
+                _favoritesOnly ? Icons.favorite : Icons.favorite_border))),
             Positioned(right:10,top:5,child:IconButton.filledTonal(
               tooltip:GalleryLocale.t('settings'),
               onPressed:_openSettings,icon:const Icon(Icons.settings))),
           ]));
         }))),
+      if (!_busy && _error == null && !_favoritesAvailable.value)
+        Positioned(left: 12, right: 12, bottom: 0,
+          child: SafeArea(top: false, child: Material(
+            color: const Color(0xFF24232A),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                Expanded(child: Text(GalleryLocale.t('favoritesUnavailable'))),
+                TextButton(
+                  key: const Key('gallerydrift-favorites-read-retry'),
+                  onPressed: _retryRefresh,
+                  child: Text(GalleryLocale.t('retry')),
+                ),
+              ]),
+            ),
+          ))),
     ]));
   }
 }

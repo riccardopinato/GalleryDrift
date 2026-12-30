@@ -53,6 +53,20 @@ void main() {
     expect(await source.selected(),{'albumA','albumB'});
     expect(await source.favorites(),{'photoA','photoB'});
   });
+  test('malformed favorite storage fails closed without changing selected albums',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      LocalGallery.selectedKey: ['album'],
+      LocalGallery.favoritesKey: 'legacy-not-a-list',
+    });
+    final source = LocalGallery();
+    expect(await source.selected(), {'album'});
+    await expectLater(source.favorites(), throwsA(isA<TypeError>()));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.get(LocalGallery.favoritesKey), 'legacy-not-a-list');
+    expect(await source.selected(), {'album'});
+  });
+
   for (final commitOnError in [false, true]) {
     test('unacknowledged favorites write uses durable state; commitOnError=$commitOnError',
         () async {
