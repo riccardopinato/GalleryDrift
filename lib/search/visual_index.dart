@@ -6,6 +6,38 @@ import 'package:google_mlkit_image_labeling/google_mlkit_image_labeling.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+/// Give one awaited native image operation an exclusively allocated local
+/// input path. Never scan/delete cache siblings or recursively delete entries.
+Future<T> withVisualIndexInput<T>(
+  Directory cache,
+  List<int> bytes,
+  Future<T> Function(File) use,
+) async {
+  final directory = await cache.createTemp('gallerydrift_mlkit_');
+  final input = File('${directory.path}/input.jpg');
+  var created = false;
+  try {
+    await input.create(exclusive: true);
+    created = true;
+    await input.writeAsBytes(bytes, flush: true);
+    // Keep the file alive until the native operation finishes (or fails).
+    return await use(input);
+  } finally {
+    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw FileSystemException('Visual input directory changed', directory.path);
+    }
+    final type = await FileSystemEntity.type(input.path, followLinks: false);
+    if (created && type == FileSystemEntityType.file) {
+      await input.delete();
+    } else if (type != FileSystemEntityType.notFound) {
+      throw FileSystemException('Visual input entry changed', input.path);
+    }
+    // Not recursive: unexpected contents remain untouched.
+    await directory.delete();
+  }
+}
+
 /// Explicit, foreground, cancelable on-device image labeling.
 class VisualIndex extends ChangeNotifier {
   VisualIndex({Future<void> Function(File, File)? replaceIndexFile})
@@ -175,12 +207,10 @@ class VisualIndex extends ChangeNotifier {
     }).toList();
     total = work.length;
     _emit();
-    File? cleanupInput;
     ImageLabeler? cleanupLabeler;
     try {
       final cache = await getTemporaryDirectory();
       if (_cancel || revision != _requestEpoch) return;
-      final tmp = cleanupInput = File('${cache.path}/gallerydrift_mlkit_input.jpg');
       final labeler = cleanupLabeler = ImageLabeler(
         options: ImageLabelerOptions(confidenceThreshold: 0.45));
       for (final asset in work) {
@@ -192,11 +222,14 @@ class VisualIndex extends ChangeNotifier {
           if (bytes == null || bytes.isEmpty) {
             errors++;
           } else {
-            await tmp.writeAsBytes(bytes, flush:true);
-            if (_cancel || revision != _requestEpoch) break;
-            final labels = await labeler.processImage(
-              InputImage.fromFilePath(tmp.path));
-            if (_cancel) break;
+            final labels = await withVisualIndexInput<List<ImageLabel>?>(
+              cache, bytes, (tmp) async {
+                if (_cancel || revision != _requestEpoch) return null;
+                return await labeler.processImage(
+                  InputImage.fromFilePath(tmp.path));
+              },
+            );
+            if (_cancel || revision != _requestEpoch || labels == null) break;
             _entries[asset.id] = _Record(
               asset.modifiedDateTime.millisecondsSinceEpoch,
               labels.where((label) => label.confidence >= 0.45)
@@ -205,7 +238,6 @@ class VisualIndex extends ChangeNotifier {
         } catch (_) {
           errors++;
         } finally {
-          if (await tmp.exists()) await tmp.delete();
           progress++;
           if (progress % 12 == 0) {
             await _persist(epoch);
@@ -220,13 +252,7 @@ class VisualIndex extends ChangeNotifier {
       // state reset that re-enables Analyze and Clear.
       try {
         final labeler = cleanupLabeler;
-        final tmp = cleanupInput;
         if (labeler != null) await _finishStep(labeler.close);
-        if (tmp != null) {
-          await _finishStep(() async {
-            if (await tmp.exists()) await tmp.delete();
-          });
-        }
         if (labeler != null) await _finishStep(() => _persist(epoch));
       } finally {
         _running = false;
