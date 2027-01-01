@@ -108,6 +108,122 @@ void main() {
     await sandbox.delete(recursive: true);
   });
 
+  test('concurrent visual inputs survive until their own callback settles',
+      () async {
+    final enteredA = Completer<File>();
+    final enteredB = Completer<File>();
+    final releaseA = Completer<void>();
+    final releaseB = Completer<void>();
+    final unrelated = await File('${sandbox.path}/unrelated.jpg')
+        .writeAsBytes([9]);
+    final first = withVisualIndexInput(sandbox, [1, 2], (file) async {
+      enteredA.complete(file);
+      await releaseA.future;
+      return file.readAsBytes();
+    });
+    final second = withVisualIndexInput(sandbox, [3, 4], (file) async {
+      enteredB.complete(file);
+      await releaseB.future;
+      return file.readAsBytes();
+    });
+    final a = await enteredA.future;
+    final b = await enteredB.future;
+    expect(a.path, isNot(b.path));
+    expect(a.parent.path, isNot(b.parent.path));
+    expect(await a.readAsBytes(), [1, 2]);
+    expect(await b.readAsBytes(), [3, 4]);
+
+    releaseA.complete();
+    expect(await first, [1, 2]);
+    expect(await a.parent.exists(), isFalse);
+    expect(await b.readAsBytes(), [3, 4]);
+    releaseB.complete();
+    expect(await second, [3, 4]);
+    expect(await b.parent.exists(), isFalse);
+    expect(await unrelated.readAsBytes(), [9]);
+  });
+
+  test('visual input failure awaits callback and cleans only its own file',
+      () async {
+    final entered = Completer<File>();
+    final release = Completer<void>();
+    final operation = withVisualIndexInput<void>(sandbox, [7], (file) async {
+      entered.complete(file);
+      await release.future;
+      throw StateError('synthetic native failure');
+    });
+    final assertion = expectLater(operation, throwsStateError);
+    final file = await entered.future;
+    expect(await file.readAsBytes(), [7]);
+    release.complete();
+    await assertion;
+    expect(await file.parent.exists(), isFalse);
+  });
+
+  test('visual input cleanup does not recursively remove other entries',
+      () async {
+    late File unrelated;
+    late File input;
+    await expectLater(
+      withVisualIndexInput<void>(sandbox, [8], (file) async {
+        input = file;
+        unrelated = await File('${file.parent.path}/keep.txt')
+            .writeAsString('keep');
+      }),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await input.exists(), isFalse);
+    expect(await unrelated.readAsString(), 'keep');
+  });
+
+  test('visual input cleanup refuses unexpected non-file entry', () async {
+    late Directory blocker;
+    await expectLater(
+      withVisualIndexInput<void>(sandbox, [8], (file) async {
+        await file.delete();
+        blocker = await Directory(file.path).create();
+      }),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await blocker.exists(), isTrue);
+  });
+
+  test('cancelled callback keeps input until its awaited operation settles',
+      () async {
+    final entered = Completer<File>();
+    final release = Completer<void>();
+    var cancelled = false;
+    final operation = withVisualIndexInput<String?>(
+      sandbox, [6], (file) async {
+        entered.complete(file);
+        await release.future;
+        return cancelled ? null : 'labels';
+      },
+    );
+    final file = await entered.future;
+    cancelled = true;
+    expect(await file.readAsBytes(), [6]);
+    release.complete();
+    expect(await operation, isNull);
+    expect(await file.parent.exists(), isFalse);
+  });
+
+  test('visual input cleanup does not follow a replaced input symlink',
+      () async {
+    final original = await File('${sandbox.path}/original.jpg')
+        .writeAsBytes([5]);
+    late Link link;
+    await expectLater(
+      withVisualIndexInput<void>(sandbox, [8], (file) async {
+        await file.delete();
+        link = await Link(file.path).create(original.path);
+      }),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await link.exists(), isTrue);
+    expect(await original.readAsBytes(), [5]);
+  }, skip: Platform.isWindows);
+
   test('startup preload failure preserves durable index and permits retry', () async {
     await seedIndex();
     final original = await cacheFile.readAsString();
